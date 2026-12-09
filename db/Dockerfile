@@ -1,0 +1,5 @@
+FROM postgres:18.6
+
+EXPOSE 5432
+
+CMD ["postgres"]

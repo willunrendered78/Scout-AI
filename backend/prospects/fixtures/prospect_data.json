@@ -1,0 +1,47 @@
+[
+{
+  "model": "prospects.prospect",
+  "pk": 1,
+  "fields": {
+    "business_name": "Oak City Plumbing",
+    "city": "Raleigh",
+    "contacted": true
+  }
+},
+{
+  "model": "prospects.prospect",
+  "pk": 2,
+  "fields": {
+    "business_name": "Durham Pipe Works",
+    "city": "Durham",
+    "contacted": false
+  }
+},
+{
+  "model": "prospects.prospect",
+  "pk": 3,
+  "fields": {
+    "business_name": "Durham Pipe Works",
+    "city": "Durham",
+    "contacted": false
+  }
+},
+{
+  "model": "prospects.prospect",
+  "pk": 4,
+  "fields": {
+    "business_name": "Cary Drain Service",
+    "city": "Cary",
+    "contacted": false
+  }
+},
+{
+  "model": "prospects.prospect",
+  "pk": 5,
+  "fields": {
+    "business_name": "Apex Pipe Service",
+    "city": "Apex",
+    "contacted": false
+  }
+}
+]
