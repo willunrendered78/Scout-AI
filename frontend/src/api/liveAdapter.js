@@ -43,6 +43,7 @@ async function request(path, { method = "GET", body, auth = true } = {}) {
     }
     const err = new ApiError(`The API returned an error (HTTP ${res.status}).`, { code: res.status === 400 ? "bad_request" : "http_error" });
     err.status = res.status;
+    err.detail = typeof data?.detail === "string" ? data.detail : "";
     throw err;
   }
   return data;
@@ -107,6 +108,24 @@ export const liveAdapter = {
     return found;
   },
 
+  // GET /api/prospects/{id}/audit/ -> latest saved finding, or null when none is saved yet.
+  // The API's 404 says "No saved finding yet." for that case; any other 404 is a missing prospect.
+  async getAudit(id) {
+    try {
+      const d = await request(`/api/prospects/${encodeURIComponent(id)}/audit/`);
+      if (!d || d.finding_id == null || typeof d.observation !== "string") {
+        throw new ApiError("The saved audit came back in an unexpected shape.", { code: "bad_response" });
+      }
+      return { prospectId: String(id), findingId: d.finding_id, observation: d.observation, sourceUrl: d.source_url ?? "", checkedAt: d.checked_at ?? "" };
+    } catch (e) {
+      if (e.status === 404) {
+        if (/no saved finding/i.test(e.detail ?? "")) return null;
+        throw new ApiError("That prospect wasn't found in your list.", { code: "not_found" });
+      }
+      throw e;
+    }
+  },
+
   // POST /api/prospects/{id}/audit/ with no body. Result is not persisted client-side here.
   async auditWebsite(id) {
     try {
@@ -138,7 +157,6 @@ export const liveAdapter = {
   },
 
   updateProspect: stub("update a prospect's stage, notes or website"),
-  getAudit: stub("get a saved audit"),
   runAudit: stub("run a mobile audit"),
   setChosenFinding: stub("save the chosen finding"),
   getDraft: stub("get a saved draft"),

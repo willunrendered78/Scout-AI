@@ -5,6 +5,7 @@ import { Badge, Button, Card, ErrorState, Field, Label, LoadingBlock, Spinner, S
 import { IconRefresh } from "../components/icons";
 import { copyText } from "../lib/clipboard";
 import { emailText } from "../lib/draft";
+import { formatDate } from "../lib/format";
 import { useResource } from "../lib/useResource";
 import { usePageMeta, useWorkspace } from "../state/Workspace";
 
@@ -24,7 +25,12 @@ function parseHttps(value) {
 export default function LiveProspectAudit() {
   const { id } = useParams();
   const { setCurrentId } = useWorkspace();
-  const { status, data: prospect, error, reload } = useResource(() => api.getProspect(id), [id]);
+  const { status, data, error, reload } = useResource(async () => {
+    const prospect = await api.getProspect(id);
+    const saved = await api.getAudit(id); // GET only; never runs an audit on load
+    return { prospect, saved };
+  }, [id]);
+  const prospect = data?.prospect;
 
   usePageMeta({
     title: prospect ? `${prospect.name} audit` : "Prospect Audit",
@@ -34,7 +40,7 @@ export default function LiveProspectAudit() {
     if (id) setCurrentId(id);
   }, [id, setCurrentId]);
 
-  const [audits, setAudits] = useState({}); // id -> last successful audit
+  const [audits, setAudits] = useState({}); // id -> audit run in this session (overrides the saved one)
   const [drafts, setDrafts] = useState({}); // id -> { findingId, subject, body } (editable)
   const [auditBusy, setAuditBusy] = useState({});
   const [draftBusy, setDraftBusy] = useState({});
@@ -88,7 +94,7 @@ export default function LiveProspectAudit() {
 
   async function generateDraft() {
     const pid = String(id);
-    const audit = audits[pid];
+    const audit = audits[pid] ?? data?.saved;
     if (!audit || inFlight.current.has(`d${pid}`)) return;
     inFlight.current.add(`d${pid}`);
     patch(setDraftBusy, pid, true);
@@ -118,7 +124,7 @@ export default function LiveProspectAudit() {
   }
 
   const pid = String(id);
-  const audit = audits[pid];
+  const audit = audits[pid] ?? data.saved; // fresh run, else the saved finding (null = none yet)
   const draft = drafts[pid];
   const running = Boolean(auditBusy[pid]);
   const drafting = Boolean(draftBusy[pid]);
@@ -141,7 +147,7 @@ export default function LiveProspectAudit() {
         <Card className="p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-2xl font-bold tracking-tight">Mobile website audit</h2>
-            {running ? <Badge tone="amber">Running…</Badge> : audit ? <Badge tone="mint">Result received</Badge> : <Badge>No audit yet</Badge>}
+            {running ? <Badge tone="amber">Running…</Badge> : audit ? <Badge tone="mint">{audits[pid] ? "Result received" : "Saved finding"}</Badge> : <Badge>No audit yet</Badge>}
           </div>
           <p className="mt-2 text-sm text-soft">
             {hasSite ? prospect.websiteUrl : <span id="no-site-hint">No website on file. Add a website URL to this prospect before auditing.</span>}
@@ -157,17 +163,30 @@ export default function LiveProspectAudit() {
             ) : null}
             {audit ? (
               <div className="rounded-xl border border-line bg-inset p-5">
-                <p className="text-4xl font-extrabold">{audit.score}/100</p>
-                <p className="mt-1 text-sm text-soft">Mobile Lighthouse lab result</p>
+                {typeof audit.score === "number" ? <p className="text-4xl font-extrabold">{audit.score}/100</p> : null}
+                {typeof audit.score === "number" ? <p className="mt-1 text-sm text-soft">Mobile Lighthouse lab result</p> : null}
                 <dl className="mt-4 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_1fr]">
-                  <dt className="text-muted">Largest Contentful Paint</dt>
-                  <dd>{audit.lcp || "Not reported"}</dd>
+                  {audit.lcp ? (
+                    <>
+                      <dt className="text-muted">Largest Contentful Paint</dt>
+                      <dd>{audit.lcp}</dd>
+                    </>
+                  ) : null}
                   <dt className="text-muted">Observation</dt>
                   <dd>{audit.observation}</dd>
+                  {audit.checkedAt ? (
+                    <>
+                      <dt className="text-muted">Checked</dt>
+                      <dd>
+                        <time dateTime={audit.checkedAt}>{formatDate(audit.checkedAt)}</time>
+                      </dd>
+                    </>
+                  ) : null}
                 </dl>
                 {auditErr[pid] ? <p className="mt-3 text-xs text-muted">Showing your earlier successful result.</p> : null}
               </div>
             ) : null}
+            {!audit && !running && !auditErr[pid] ? <p className="text-sm text-soft">No saved finding yet.</p> : null}
           </div>
         </Card>
 

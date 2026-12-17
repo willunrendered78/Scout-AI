@@ -19,9 +19,11 @@ const rows = [
 ];
 const AUDIT = { performance_score: 62, lcp: "4.1 s", finding_id: 7, observation: "Mobile Lighthouse performance: 62/100." };
 
-function setup(path, handler) {
+const NONE = () => json(404, { detail: "No saved finding yet." });
+function setup(path, handler, saved = NONE) {
   const fetchMock = vi.fn(async (url, init = {}) => {
     if (url === "/api/prospects/") return json(200, rows);
+    if ((init.method ?? "GET") === "GET") return saved(url, init);
     return handler(url, init);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -154,5 +156,40 @@ describe("booking link", () => {
     await user.click(screen.getByRole("button", { name: "Insert booking link" }));
     expect(screen.getByLabelText("Message")).toHaveValue("Body text");
     expect(screen.getByText(/starting with https/)).toBeInTheDocument();
+  });
+});
+
+describe("saved audit", () => {
+  beforeEach(() => authStore.setToken("tok"));
+  afterEach(() => {
+    authStore.clear();
+    vi.unstubAllGlobals();
+  });
+  const SAVED = { finding_id: 9, observation: "Saved: slow mobile load.", source_url: "https://acme.test", checked_at: "2026-03-05T12:00:00Z" };
+
+  it("loads via authenticated GET, shows observation and date, enables Generate draft with the real finding_id, no POST on load", async () => {
+    const m = setup("/audit/1", () => json(201, { id: 3, finding_id: 9, subject: "S", body: "B" }), () => json(200, SAVED));
+    expect(await screen.findByText("Saved: slow mobile load.")).toBeInTheDocument();
+    expect(screen.getByText("Mar 5, 2026")).toBeInTheDocument();
+    expect(screen.queryByText(/\/100/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Largest Contentful Paint")).not.toBeInTheDocument();
+    const get = m.mock.calls.find(([u]) => u === "/api/prospects/1/audit/");
+    expect(get[1].headers.Authorization).toBe("Token tok");
+    expect(posts(m)).toHaveLength(0);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Generate draft" }));
+    await screen.findByLabelText("Subject");
+    expect(JSON.parse(posts(m)[0][1].body)).toEqual({ finding_id: 9 });
+  });
+
+  it("treats 'No saved finding yet.' as an empty state, not an error", async () => {
+    setup("/audit/1", () => json(500, {}));
+    expect(await screen.findByText("No saved finding yet.")).toBeInTheDocument();
+    expect(screen.queryByText(/Couldn't load/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Generate draft" })).not.toBeInTheDocument();
+  });
+
+  it("keeps a real missing prospect as an error", async () => {
+    setup("/audit/1", () => json(500, {}), () => json(404, { detail: "Not found." }));
+    expect(await screen.findByText(/Couldn't load this prospect/)).toBeInTheDocument();
   });
 });
