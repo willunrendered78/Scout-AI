@@ -99,6 +99,20 @@ select {
   transform: rotate(10deg) scale(1.08);
 }
 
+/* Score ring reveal: sweeps from empty to the real value, once. */
+@keyframes ring-reveal {
+  from { stroke-dashoffset: var(--ring-from, 100); }
+}
+@keyframes ring-fade {
+  from { opacity: 0; }
+}
+.ring-reveal {
+  animation: ring-reveal 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.ring-fade {
+  animation: ring-fade 0.6s ease-out 0.3s both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation: none !important;

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
-import { Badge, Button, Card, ErrorState, Field, Label, LoadingBlock, Spinner, StatusLine, buttonClass, inputClass } from "../components/ui";
+import { Badge, Button, Card, EmptyState, ErrorState, Field, Label, LoadingBlock, Spinner, StatusLine, buttonClass, inputClass } from "../components/ui";
 import { IconRefresh } from "../components/icons";
+import ProgressSteps from "../components/ProgressSteps";
+import ScoreRing from "../components/ScoreRing";
 import { copyText } from "../lib/clipboard";
 import { emailText } from "../lib/draft";
 import { formatDate } from "../lib/format";
@@ -22,7 +24,28 @@ function parseHttps(value) {
   }
 }
 
-export default function LiveProspectAudit() {
+// "Based on this finding": the real saved observation (and when it was checked, if the API says).
+function FindingCard({ audit, fresh, className }) {
+  return (
+    <aside aria-labelledby="finding-card-title" className={`rounded-2xl border border-mint/40 bg-mint-dim/30 p-5 ${className ?? ""}`}>
+      <p id="finding-card-title" className="font-mono text-xs uppercase tracking-[0.16em] text-mint">
+        Based on this finding
+      </p>
+      <p className="mt-3 text-[16px] font-semibold leading-snug">{audit.observation}</p>
+      <p className="mt-3 text-xs text-muted">
+        {fresh ? "From the audit you just ran." : "Saved finding."}
+        {audit.checkedAt ? (
+          <>
+            {" "}Checked <time dateTime={audit.checkedAt}>{formatDate(audit.checkedAt)}</time>.
+          </>
+        ) : null}
+      </p>
+    </aside>
+  );
+}
+
+export default function LiveProspectAudit({ view = "audit" }) {
+  const outreach = view === "outreach";
   const { id } = useParams();
   const { setCurrentId } = useWorkspace();
   const { status, data, error, reload } = useResource(async () => {
@@ -33,8 +56,10 @@ export default function LiveProspectAudit() {
   const prospect = data?.prospect;
 
   usePageMeta({
-    title: prospect ? `${prospect.name} audit` : "Prospect Audit",
-    crumbs: [{ label: "Scout Patrol", to: "/patrol" }, { label: prospect?.name ?? "Prospect" }],
+    title: outreach ? (prospect ? `${prospect.name} outreach` : "Suri Outreach") : prospect ? `${prospect.name} audit` : "Prospect Audit",
+    crumbs: outreach
+      ? [{ label: "Scout Patrol", to: "/patrol" }, { label: prospect?.name ?? "Prospect", to: `/audit/${id}` }, { label: "Outreach" }]
+      : [{ label: "Scout Patrol", to: "/patrol" }, { label: prospect?.name ?? "Prospect" }],
   });
   useEffect(() => {
     if (id) setCurrentId(id);
@@ -130,6 +155,89 @@ export default function LiveProspectAudit() {
   const drafting = Boolean(draftBusy[pid]);
   const hasSite = Boolean(prospect.websiteUrl);
   const setDraftField = (key) => (e) => setDrafts((m) => ({ ...m, [pid]: { ...m[pid], [key]: e.target.value } }));
+  const fresh = Boolean(audits[pid]);
+  const steps = [
+    { label: "Discover", state: "done" }, // the prospect is saved and loaded
+    { label: "Audit", state: audit ? "done" : "current" },
+    { label: "Draft", state: draft ? "done" : audit ? "current" : "todo" },
+  ];
+
+  const draftSection = audit ? (
+    <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,20rem)]">
+      <FindingCard audit={audit} fresh={fresh} className="lg:order-2" />
+      <Card className="p-6 lg:order-1">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-2xl font-bold tracking-tight">Outreach draft</h2>
+          <Badge tone="amber">Not sent</Badge>
+        </div>
+        <p className="mt-2 text-sm text-soft">Built from the audit finding using the template provider. It is not live Claude output, and nothing is sent.</p>
+        {draftErr[pid] ? <ErrorState className="mt-4" title="The draft couldn't be generated" error={draftErr[pid]} /> : null}
+        {draft ? (
+          <div className="mt-5 space-y-5">
+            <Field label="Subject" htmlFor="live-draft-subject">
+              <input id="live-draft-subject" className={inputClass} value={draft.subject} onChange={setDraftField("subject")} />
+            </Field>
+            <Field label="Message" htmlFor="live-draft-body">
+              <textarea id="live-draft-body" rows={12} className={`${inputClass} resize-y leading-relaxed`} value={draft.body} onChange={setDraftField("body")} />
+            </Field>
+            <Field label="Booking link (optional)" htmlFor="live-booking-link" hint="Added only when you click Insert booking link.">
+              <div className="flex flex-wrap gap-2">
+                <input
+                  id="live-booking-link"
+                  type="url"
+                  inputMode="url"
+                  placeholder="https://"
+                  className={`${inputClass} min-w-0 flex-1`}
+                  value={links[pid] ?? ""}
+                  onChange={(e) => patch(setLinks, pid, e.target.value)}
+                />
+                <Button onClick={insertBookingLink}>Insert booking link</Button>
+              </div>
+            </Field>
+            <StatusLine tone={notes[pid]?.tone ?? "muted"}>{notes[pid]?.text ?? ""}</StatusLine>
+            <Button onClick={copyDraft} disabled={!draft.subject.trim() && !draft.body.trim()}>
+              Copy draft
+            </Button>
+            <StatusLine tone="muted">Edits stay in this page. The prospect hasn&apos;t been marked contacted.</StatusLine>
+          </div>
+        ) : null}
+        <Button className="mt-5" variant={draft ? "secondary" : "primary"} onClick={generateDraft} disabled={drafting}>
+          {drafting ? <Spinner /> : null} {drafting ? "Generating…" : draft ? "Generate a new draft" : "Generate draft"}
+        </Button>
+        {draft ? <Label className="ml-3">Replaces your edits</Label> : null}
+      </Card>
+    </div>
+  ) : null;
+
+  if (outreach) {
+    return (
+      <div>
+        <h1 className="text-4xl font-extrabold tracking-tight md:text-5xl">Review outreach</h1>
+        <p className="mt-3 text-[17px] text-soft">
+          {prospect.name} · {prospect.city}. Edit the draft before using it. ScoutAI does not send email.
+        </p>
+        <ProgressSteps steps={steps} className="mt-5" />
+        <div className="mt-8 max-w-5xl">
+          {audit ? (
+            draftSection
+          ) : (
+            <div className="max-w-2xl">
+              <EmptyState
+                title="Audit this website first"
+                action={
+                  <Link to={`/audit/${pid}`} className={buttonClass("primary")}>
+                    Go to {prospect.name} audit
+                  </Link>
+                }
+              >
+                Suri drafts from a saved audit finding. There isn&apos;t one for this prospect yet.
+              </EmptyState>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -142,18 +250,28 @@ export default function LiveProspectAudit() {
           {running ? <Spinner /> : <IconRefresh width={18} height={18} />} {running ? "Auditing…" : "Audit website"}
         </Button>
       </div>
+      <ProgressSteps steps={running ? steps.map((x) => (x.label === "Audit" ? { ...x, state: "current" } : x)) : steps} className="mt-5" />
 
-      <div className="mt-8 max-w-3xl space-y-6">
+      <div className="mt-8 max-w-5xl space-y-6">
         <Card className="p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-2xl font-bold tracking-tight">Mobile website audit</h2>
-            {running ? <Badge tone="amber">Running…</Badge> : audit ? <Badge tone="mint">{audits[pid] ? "Result received" : "Saved finding"}</Badge> : <Badge>No audit yet</Badge>}
+            {running ? <Badge tone="amber">Running…</Badge> : audit ? <Badge tone="mint">{fresh ? "Result received" : "Saved finding"}</Badge> : <Badge>No audit yet</Badge>}
           </div>
           <p className="mt-2 text-sm text-soft">
             {hasSite ? prospect.websiteUrl : <span id="no-site-hint">No website on file. Add a website URL to this prospect before auditing.</span>}
           </p>
 
           <div className="mt-5 space-y-5" aria-live="polite">
+            {running ? (
+              <div role="status" className="flex items-center gap-5 rounded-xl border border-line bg-inset p-5">
+                <div className="skeleton h-[88px] w-[88px] shrink-0 !rounded-full" aria-hidden="true" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <p className="font-semibold">Auditing {prospect.websiteUrl}…</p>
+                  <p className="text-sm text-soft">Running a mobile Lighthouse test. This can take up to a minute; you can keep this page open.</p>
+                </div>
+              </div>
+            ) : null}
             {auditErr[pid] ? (
               <ErrorState
                 title={auditErr[pid].code === "unauthorized" ? "Your session expired" : "The audit didn't complete"}
@@ -162,10 +280,17 @@ export default function LiveProspectAudit() {
               />
             ) : null}
             {audit ? (
-              <div className="rounded-xl border border-line bg-inset p-5">
-                {typeof audit.score === "number" ? <p className="text-4xl font-extrabold">{audit.score}/100</p> : null}
-                {typeof audit.score === "number" ? <p className="mt-1 text-sm text-soft">Mobile Lighthouse lab result</p> : null}
-                <dl className="mt-4 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_1fr]">
+              <div className={`rounded-xl border border-line bg-inset p-5 ${running ? "opacity-50" : ""}`}>
+                {typeof audit.score === "number" ? (
+                  <div className="flex items-center gap-5">
+                    <ScoreRing key={audit.findingId} score={audit.score} size={88} animate label="Mobile performance score" />
+                    <div>
+                      <p className="text-4xl font-extrabold">{audit.score}/100</p>
+                      <p className="mt-1 text-sm text-soft">Mobile Lighthouse lab result</p>
+                    </div>
+                  </div>
+                ) : null}
+                <dl className={`${typeof audit.score === "number" ? "mt-5" : ""} grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_1fr]`}>
                   {audit.lcp ? (
                     <>
                       <dt className="text-muted">Largest Contentful Paint</dt>
@@ -190,49 +315,7 @@ export default function LiveProspectAudit() {
           </div>
         </Card>
 
-        {audit ? (
-          <Card className="p-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-2xl font-bold tracking-tight">Outreach draft</h2>
-              <Badge tone="amber">Not sent</Badge>
-            </div>
-            <p className="mt-2 text-sm text-soft">Built from the audit finding above using the template provider. It is not live Claude output, and nothing is sent.</p>
-            {draftErr[pid] ? <ErrorState className="mt-4" title="The draft couldn't be generated" error={draftErr[pid]} /> : null}
-            {draft ? (
-              <div className="mt-5 space-y-5">
-                <Field label="Subject" htmlFor="live-draft-subject">
-                  <input id="live-draft-subject" className={inputClass} value={draft.subject} onChange={setDraftField("subject")} />
-                </Field>
-                <Field label="Message" htmlFor="live-draft-body">
-                  <textarea id="live-draft-body" rows={12} className={`${inputClass} resize-y leading-relaxed`} value={draft.body} onChange={setDraftField("body")} />
-                </Field>
-                <Field label="Booking link (optional)" htmlFor="live-booking-link" hint="Added only when you click Insert booking link.">
-                  <div className="flex flex-wrap gap-2">
-                    <input
-                      id="live-booking-link"
-                      type="url"
-                      inputMode="url"
-                      placeholder="https://"
-                      className={`${inputClass} min-w-0 flex-1`}
-                      value={links[pid] ?? ""}
-                      onChange={(e) => patch(setLinks, pid, e.target.value)}
-                    />
-                    <Button onClick={insertBookingLink}>Insert booking link</Button>
-                  </div>
-                </Field>
-                <StatusLine tone={notes[pid]?.tone ?? "muted"}>{notes[pid]?.text ?? ""}</StatusLine>
-                <Button onClick={copyDraft} disabled={!draft.subject.trim() && !draft.body.trim()}>
-                  Copy draft
-                </Button>
-                <StatusLine tone="muted">Edits stay in this page. The prospect hasn&apos;t been marked contacted.</StatusLine>
-              </div>
-            ) : null}
-            <Button className="mt-5" variant={draft ? "secondary" : "primary"} onClick={generateDraft} disabled={drafting}>
-              {drafting ? <Spinner /> : null} {drafting ? "Generating…" : draft ? "Generate a new draft" : "Generate draft"}
-            </Button>
-            {draft ? <Label className="ml-3">Replaces your edits</Label> : null}
-          </Card>
-        ) : null}
+        {draftSection}
       </div>
     </div>
   );

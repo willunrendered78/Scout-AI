@@ -38,6 +38,24 @@ function setup(path, handler, saved = NONE) {
   );
   return fetchMock;
 }
+function setupOutreach(path, handler, saved = NONE) {
+  const fetchMock = vi.fn(async (url, init = {}) => {
+    if (url === "/api/prospects/") return json(200, rows);
+    if ((init.method ?? "GET") === "GET") return saved(url, init);
+    return handler(url, init);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <WorkspaceProvider>
+        <Routes>
+          <Route path="/outreach/:id" element={<LiveProspectAudit view="outreach" />} />
+        </Routes>
+      </WorkspaceProvider>
+    </MemoryRouter>,
+  );
+  return fetchMock;
+}
 const posts = (m) => m.mock.calls.filter(([, i]) => i?.method === "POST");
 
 describe("live audit", () => {
@@ -169,8 +187,9 @@ describe("saved audit", () => {
 
   it("loads via authenticated GET, shows observation and date, enables Generate draft with the real finding_id, no POST on load", async () => {
     const m = setup("/audit/1", () => json(201, { id: 3, finding_id: 9, subject: "S", body: "B" }), () => json(200, SAVED));
-    expect(await screen.findByText("Saved: slow mobile load.")).toBeInTheDocument();
-    expect(screen.getByText("Mar 5, 2026")).toBeInTheDocument();
+    expect(await screen.findAllByText("Saved: slow mobile load.")).toHaveLength(2); // audit card + "Based on this finding"
+    expect(screen.getAllByText("Mar 5, 2026")).toHaveLength(2);
+    expect(screen.queryByRole("img", { name: /score/i })).not.toBeInTheDocument(); // no score inferred from the observation
     expect(screen.queryByText(/\/100/)).not.toBeInTheDocument();
     expect(screen.queryByText("Largest Contentful Paint")).not.toBeInTheDocument();
     const get = m.mock.calls.find(([u]) => u === "/api/prospects/1/audit/");
@@ -179,6 +198,41 @@ describe("saved audit", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "Generate draft" }));
     await screen.findByLabelText("Subject");
     expect(JSON.parse(posts(m)[0][1].body)).toEqual({ finding_id: 9 });
+  });
+
+  it("shows the finding card, real progress, and never a ring for a saved audit", async () => {
+    setup("/audit/1", () => json(201, { id: 3, finding_id: 9, subject: "S", body: "B" }), () => json(200, SAVED));
+    const card = await screen.findByRole("complementary", { name: "Based on this finding" });
+    expect(card).toHaveTextContent("Saved: slow mobile load.");
+    const steps = screen.getByRole("list", { name: "Progress" });
+    expect(steps).toHaveTextContent("Discover (complete)");
+    expect(steps).toHaveTextContent("Audit (complete)");
+    expect(steps).toHaveTextContent("Draft (current step)");
+  });
+
+  it("shows a score ring only when the API returns a score, with a loading state while running", async () => {
+    let release;
+    setup("/audit/1", () => new Promise((r) => (release = () => r(json(201, AUDIT)))));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Audit website/ }));
+    expect(screen.getByText(/Running a mobile Lighthouse test/)).toBeInTheDocument();
+    release();
+    expect(await screen.findByRole("img", { name: "Mobile performance score: 62 out of 100" })).toBeInTheDocument();
+  });
+
+  it("outreach view reuses the editor from the saved finding, no audit POST", async () => {
+    const m = setupOutreach("/outreach/1", () => json(201, { id: 3, finding_id: 9, subject: "S", body: "Hello" }), () => json(200, SAVED));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Generate draft" }));
+    expect(await screen.findByLabelText("Message")).toHaveValue("Hello");
+    expect(screen.getByText("Not sent")).toBeInTheDocument();
+    expect(posts(m).map(([u]) => u)).toEqual(["/api/prospects/1/drafts/"]);
+  });
+
+  it("outreach view guides to the audit when no finding is saved", async () => {
+    setupOutreach("/outreach/1", () => json(500, {}));
+    expect(await screen.findByText("Audit this website first")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Go to Acme audit/ })).toHaveAttribute("href", "/audit/1");
   });
 
   it("treats 'No saved finding yet.' as an empty state, not an error", async () => {
