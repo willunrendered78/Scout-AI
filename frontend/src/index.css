@@ -1,0 +1,108 @@
+@import "tailwindcss";
+
+@theme {
+  /* Surfaces: near-black canvas, smoke-charcoal panels, depth from small steps */
+  --color-canvas: #0b0c0d;
+  --color-panel: #151618;
+  --color-raised: #1c1e21;
+  --color-inset: #101113;
+  --color-line: #2a2d31;
+  --color-line-strong: #3d4046;
+
+  /* Text */
+  --color-ink: #ececea;
+  --color-soft: #b9bcc2;
+  --color-muted: #8d9198;
+
+  /* Accent: mint for primary action + selected state only */
+  --color-mint: #8fe6d3;
+  --color-mint-ink: #07231d;
+  --color-mint-dim: #16302a;
+
+  /* Status */
+  --color-amber: #f2c46d;
+  --color-amber-wash: #231f15;
+  --color-rose: #f3a396;
+  --color-rose-wash: #2a1a18;
+
+  --font-sans: ui-sans-serif, "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+html {
+  background: var(--color-canvas);
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Visible keyboard focus everywhere; mouse clicks stay quiet. */
+:focus-visible {
+  outline: 2px solid var(--color-mint);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-mint) 35%, transparent);
+}
+
+textarea,
+input,
+select {
+  color-scheme: dark;
+}
+
+/* Map pins draw their own focus ring (SVG outlines are unreliable). */
+.pin:focus-visible {
+  outline: none;
+}
+.pin:focus-visible .pin-focus {
+  opacity: 1;
+}
+
+@keyframes scout-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+.skeleton {
+  animation: scout-pulse 1.4s ease-in-out infinite;
+  background: var(--color-raised);
+  border-radius: 8px;
+}
+
+/* Suri: the supplied icon is never redrawn, only moved. Gentle float + glow, tilt on hover. */
+@keyframes suri-float {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-2px) rotate(-3deg); }
+}
+@keyframes suri-glow {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-mint) 0%, transparent); }
+  50% { box-shadow: 0 0 14px 1px color-mix(in srgb, var(--color-mint) 30%, transparent); }
+}
+.suri-tile {
+  animation: suri-glow 3.6s ease-in-out infinite;
+}
+.suri-icon {
+  animation: suri-float 3.6s ease-in-out infinite;
+  transition: transform 0.25s ease;
+}
+.suri-tile:hover .suri-icon {
+  animation-play-state: paused;
+  transform: rotate(10deg) scale(1.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
