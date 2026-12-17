@@ -51,6 +51,64 @@ export function popupContent(text) {
   return el;
 }
 
+const TEXT_COLOR = "#1a1a1a";
+
+function safeHttpUrl(value) {
+  try {
+    const u = new URL(value);
+    return u.protocol === "http:" || u.protocol === "https:" ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function detailLine(child) {
+  const row = document.createElement("div");
+  row.style.color = TEXT_COLOR;
+  row.style.marginTop = "4px";
+  row.style.fontWeight = "400";
+  row.append(child);
+  return row;
+}
+
+function detailLink(href, text) {
+  const a = document.createElement("a");
+  a.href = href;
+  a.textContent = text;
+  a.style.color = TEXT_COLOR;
+  a.style.textDecoration = "underline";
+  return a;
+}
+
+// details: null while loading, "error" if the request failed, else the fields Google returned.
+// Only fields Google actually provided are shown; nothing is filled in.
+export function placePopup(name, details) {
+  const root = document.createElement("div");
+  root.style.color = TEXT_COLOR;
+  root.style.maxWidth = "240px";
+  root.append(popupContent(name));
+  if (details === null) {
+    root.append(detailLine(document.createTextNode("Loading details…")));
+  } else if (details === "error") {
+    root.append(detailLine(document.createTextNode("Details unavailable.")));
+  } else {
+    if (details.address) root.append(detailLine(document.createTextNode(details.address)));
+    if (details.phone) {
+      const digits = details.phone.replace(/[^\d+]/g, "");
+      root.append(detailLine(digits ? detailLink(`tel:${digits}`, details.phone) : document.createTextNode(details.phone)));
+    }
+    const site = details.website ? safeHttpUrl(details.website) : null;
+    if (site) {
+      const a = detailLink(site, new URL(site).hostname.replace(/^www\./, ""));
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      root.append(detailLine(a));
+    }
+    if (!root.children[1]) root.append(detailLine(document.createTextNode("No more details from Google.")));
+  }
+  return root;
+}
+
 export const SEARCH_QUERY = "plumbers in Raleigh, NC";
 
 export default function GoogleProspectMap({ apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY }) {
@@ -59,6 +117,8 @@ export default function GoogleProspectMap({ apiKey = import.meta.env.VITE_GOOGLE
   const mapRef = useRef(null);
   const markersRef = useRef([]);
   const infoRef = useRef(null);
+  const placesRef = useRef([]);
+  const selectionRef = useRef(0);
   const [error, setError] = useState(null);
   const [search, setSearch] = useState({ status: "idle", places: [], message: "" });
   const [activeId, setActiveId] = useState(null);
@@ -87,19 +147,36 @@ export default function GoogleProspectMap({ apiKey = import.meta.env.VITE_GOOGLE
     };
   }, [apiKey]);
 
-  function focusPlace(id) {
+  // Shows the name at once, then fills in details. Each selection gets a token so a slow
+  // response for an earlier pin can never overwrite the popup for the current one.
+  async function selectPlace(id) {
+    const place = placesRef.current.find((p) => p.id === id);
+    const marker = markersRef.current.find((m) => m.placeId === id);
+    const info = infoRef.current;
+    if (!place || !marker || !info) return;
+    const token = ++selectionRef.current;
     setActiveId(id);
-    const entry = markersRef.current.find((m) => m.placeId === id);
-    const place = search.places.find((p) => p.id === id);
-    if (!entry || !place || !infoRef.current) return;
-    infoRef.current.setContent(popupContent(place.name));
-    infoRef.current.open({ map: mapRef.current, anchor: entry });
-    mapRef.current?.panTo?.(entry.getPosition?.() ?? place.position);
+    info.setContent(placePopup(place.name, null));
+    info.open({ map: mapRef.current, anchor: marker });
+    mapRef.current?.panTo?.(place.position);
+    let details;
+    try {
+      const { Place } = await mapsRef.current.importLibrary("places");
+      const full = new Place({ id });
+      await full.fetchFields({ fields: ["formattedAddress", "nationalPhoneNumber", "websiteURI"] });
+      details = { address: full.formattedAddress, phone: full.nationalPhoneNumber, website: full.websiteURI };
+    } catch {
+      details = "error";
+    }
+    if (token !== selectionRef.current) return;
+    info.setContent(placePopup(place.name, details));
   }
 
   async function findBusinesses() {
     setSearch({ status: "loading", places: [], message: "" });
     setActiveId(null);
+    selectionRef.current++;
+    infoRef.current?.close?.();
     markersRef.current.forEach((m) => m.setMap?.(null));
     markersRef.current = [];
     try {
@@ -119,14 +196,11 @@ export default function GoogleProspectMap({ apiKey = import.meta.env.VITE_GOOGLE
       }
       const map = mapRef.current;
       const bounds = new maps.LatLngBounds();
+      placesRef.current = found;
       markersRef.current = found.map((p, i) => {
         const m = new maps.Marker({ position: p.position, map, title: p.name, label: { text: String(i + 1), color: "#fff" } });
         m.placeId = p.id;
-        m.addListener("click", () => {
-          setActiveId(p.id);
-          infoRef.current?.setContent(popupContent(p.name));
-          infoRef.current?.open({ map, anchor: m });
-        });
+        m.addListener("click", () => selectPlace(p.id));
         bounds.extend(p.position);
         return m;
       });
@@ -180,7 +254,7 @@ export default function GoogleProspectMap({ apiKey = import.meta.env.VITE_GOOGLE
                 <button
                   type="button"
                   aria-pressed={activeId === p.id}
-                  onClick={() => focusPlace(p.id)}
+                  onClick={() => selectPlace(p.id)}
                   className={`w-full rounded-lg border px-3 py-2 text-left text-sm font-semibold ${activeId === p.id ? "border-mint/45 bg-mint-dim/70" : "border-line bg-panel hover:bg-raised"}`}
                 >
                   {i + 1}. {p.name}
