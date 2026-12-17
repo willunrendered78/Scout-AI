@@ -5,6 +5,7 @@ import { locateProspect } from "../api/geo";
 import { CATEGORIES, categoryLabel, stageLabel } from "../api/model";
 import AddProspectDialog from "../components/AddProspectDialog";
 import { IconArrow, IconList, IconMap, IconPlus, IconSearch } from "../components/icons";
+import GoogleProspectMap from "../components/GoogleProspectMap";
 import ProspectMap from "../components/ProspectMap";
 import { Button, Card, EmptyState, ErrorState, Label, LoadingBlock, StatusLine, cx, inputClass } from "../components/ui";
 import { useResource } from "../lib/useResource";
@@ -207,7 +208,7 @@ export default function ScoutPatrol() {
         <Card className="p-6">
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-2xl font-bold tracking-tight">Triangle prospect map</h2>
-            <span className="rounded-full bg-raised px-3.5 py-1 text-xs font-semibold text-soft">Illustrative</span>
+            <span className="rounded-full bg-raised px-3.5 py-1 text-xs font-semibold text-soft">{isDemo ? "Illustrative" : "Google Maps"}</span>
           </div>
           <button
             type="button"
@@ -220,7 +221,9 @@ export default function ScoutPatrol() {
             {mapOpen ? "Hide map (use the list)" : "Show map"}
           </button>
           <div id="prospect-map" className={cx("mt-4", mapOpen ? "block" : "hidden md:block")}>
-            {status === "ready" ? (
+            {!isDemo ? (
+              <GoogleProspectMap />
+            ) : status === "ready" ? (
               <ProspectMap items={located} selectedId={selectedId} onSelect={setPickedId} onOpen={open} hiddenCount={unplaced} />
             ) : status === "loading" ? (
               <div className="skeleton h-[28rem]" role="status" aria-label="Loading map" />
