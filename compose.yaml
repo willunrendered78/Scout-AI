@@ -23,6 +23,7 @@ services:
       POSTGRES_DB: "${POSTGRES_DB}"
       POSTGRES_USER: "${POSTGRES_USER}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"
+      PAGESPEED_API_KEY: "${PAGESPEED_API_KEY:-}"
     depends_on:
       db:
         condition: service_healthy
