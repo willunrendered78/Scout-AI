@@ -41,7 +41,9 @@ async function request(path, { method = "GET", body, auth = true } = {}) {
       authStore.clear(); // token rejected: drop it and return to sign-in
       throw new ApiError("Your session expired. Sign in again.", { code: "unauthorized" });
     }
-    throw new ApiError(`The API returned an error (HTTP ${res.status}).`, { code: res.status === 400 ? "bad_request" : "http_error" });
+    const err = new ApiError(`The API returned an error (HTTP ${res.status}).`, { code: res.status === 400 ? "bad_request" : "http_error" });
+    err.status = res.status;
+    throw err;
   }
   return data;
 }
@@ -98,7 +100,43 @@ export const liveAdapter = {
     }
   },
 
-  getProspect: stub("get a prospect"),
+  // There is no detail route yet, so find the prospect in the owner-scoped list.
+  async getProspect(id) {
+    const found = (await this.listProspects()).find((p) => String(p.id) === String(id));
+    if (!found) throw new ApiError("That prospect wasn't found in your list.", { code: "not_found" });
+    return found;
+  },
+
+  // POST /api/prospects/{id}/audit/ with no body. Result is not persisted client-side here.
+  async auditWebsite(id) {
+    try {
+      const d = await request(`/api/prospects/${encodeURIComponent(id)}/audit/`, { method: "POST" });
+      if (!d || typeof d.performance_score !== "number" || d.finding_id == null) {
+        throw new ApiError("The audit returned an unexpected response.", { code: "bad_response" });
+      }
+      return { prospectId: String(id), score: d.performance_score, lcp: d.lcp ?? "", findingId: d.finding_id, observation: d.observation ?? "" };
+    } catch (e) {
+      if (e.status === 400) throw new ApiError("Add a website URL for this prospect before auditing it.", { code: "no_website" });
+      if (e.status === 404) throw new ApiError("That prospect wasn't found in your list.", { code: "not_found" });
+      if (e.status === 502 || e.status === 503) throw new ApiError("The audit provider couldn't complete the audit. Try again later.", { code: "provider" });
+      throw e;
+    }
+  },
+
+  // POST /api/prospects/{id}/drafts/ with {finding_id}. Template provider, nothing is sent.
+  async createDraft(id, findingId) {
+    try {
+      const d = await request(`/api/prospects/${encodeURIComponent(id)}/drafts/`, { method: "POST", body: { finding_id: findingId } });
+      if (!d || typeof d.subject !== "string" || typeof d.body !== "string") {
+        throw new ApiError("The draft came back in an unexpected shape.", { code: "bad_response" });
+      }
+      return { prospectId: String(id), findingId: d.finding_id ?? findingId, subject: d.subject, body: d.body };
+    } catch (e) {
+      if (e.status === 400 || e.status === 404) throw new ApiError("That finding doesn't belong to this prospect. Run the audit again.", { code: "bad_request" });
+      throw e;
+    }
+  },
+
   updateProspect: stub("update a prospect's stage, notes or website"),
   getAudit: stub("get a saved audit"),
   runAudit: stub("run a mobile audit"),

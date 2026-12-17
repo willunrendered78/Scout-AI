@@ -1,0 +1,158 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { authStore } from "../api/authStore";
+import { liveAdapter } from "../api/liveAdapter";
+import { WorkspaceProvider } from "../state/Workspace";
+import LiveProspectAudit from "../pages/LiveProspectAudit";
+
+vi.mock("../api", async () => {
+  const { liveAdapter } = await import("../api/liveAdapter");
+  return { api: liveAdapter, isDemo: false };
+});
+
+const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
+const rows = [
+  { id: 1, business_name: "Acme", city: "Raleigh", website_url: "https://acme.test", contacted: false },
+  { id: 2, business_name: "NoSite", city: "Cary", website_url: "", contacted: false },
+];
+const AUDIT = { performance_score: 62, lcp: "4.1 s", finding_id: 7, observation: "Mobile Lighthouse performance: 62/100." };
+
+function setup(path, handler) {
+  const fetchMock = vi.fn(async (url, init = {}) => {
+    if (url === "/api/prospects/") return json(200, rows);
+    return handler(url, init);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <WorkspaceProvider>
+        <Routes>
+          <Route path="/audit/:id" element={<LiveProspectAudit />} />
+        </Routes>
+      </WorkspaceProvider>
+    </MemoryRouter>,
+  );
+  return fetchMock;
+}
+const posts = (m) => m.mock.calls.filter(([, i]) => i?.method === "POST");
+
+describe("live audit", () => {
+  beforeEach(() => authStore.setToken("tok"));
+  afterEach(() => {
+    authStore.clear();
+    vi.unstubAllGlobals();
+  });
+
+  it("audits with no body, shows result, disables repeat clicks", async () => {
+    let release;
+    const m = setup("/audit/1", () => new Promise((r) => (release = () => r(json(201, AUDIT)))));
+    const user = userEvent.setup();
+    const btn = await screen.findByRole("button", { name: /Audit website/ });
+    await user.click(btn);
+    expect(screen.getByRole("button", { name: /Auditing/ })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: /Auditing/ }));
+    release();
+    expect(await screen.findByText("62/100")).toBeInTheDocument();
+    expect(screen.getByText("Mobile Lighthouse lab result")).toBeInTheDocument();
+    expect(screen.getByText("4.1 s")).toBeInTheDocument();
+    const p = posts(m);
+    expect(p).toHaveLength(1);
+    expect(p[0][0]).toBe("/api/prospects/1/audit/");
+    expect(p[0][1].body).toBeUndefined();
+    expect(p[0][1].headers.Authorization).toBe("Token tok");
+  });
+
+  it("disables the button with no website", async () => {
+    setup("/audit/2", () => json(500, {}));
+    expect(await screen.findByRole("button", { name: /Audit website/ })).toBeDisabled();
+  });
+
+  it("keeps an earlier result when a re-run hits a provider error", async () => {
+    let n = 0;
+    setup("/audit/1", () => (n++ === 0 ? json(201, AUDIT) : json(502, { detail: "x" })));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Audit website/ }));
+    await screen.findByText("62/100");
+    await user.click(screen.getByRole("button", { name: /Audit website/ }));
+    expect(await screen.findByText(/audit provider couldn't complete/)).toBeInTheDocument();
+    expect(screen.getByText("62/100")).toBeInTheDocument();
+  });
+
+  it("clears the token on 401 and shows an expiry message", async () => {
+    setup("/audit/1", () => json(401, {}));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Audit website/ }));
+    expect(await screen.findByText(/Sign in again/)).toBeInTheDocument();
+    expect(authStore.getToken()).toBeNull();
+  });
+
+  it("generates a draft only on click, sends {finding_id}, and the fields are editable", async () => {
+    const m = setup("/audit/1", (url) =>
+      url.endsWith("/audit/") ? json(201, AUDIT) : json(201, { id: 3, finding_id: 7, subject: "Subj", body: "Body text" }),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Audit website/ }));
+    await screen.findByText("62/100");
+    expect(posts(m)).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Generate draft" }));
+    const subject = await screen.findByLabelText("Subject");
+    const [url, init] = posts(m)[1];
+    expect(url).toBe("/api/prospects/1/drafts/");
+    expect(JSON.parse(init.body)).toEqual({ finding_id: 7 });
+    expect(subject).toHaveValue("Subj");
+    await user.type(subject, "!");
+    expect(subject).toHaveValue("Subj!");
+    expect(screen.getByText("Not sent")).toBeInTheDocument();
+    expect(screen.queryByText(/live Claude$/i)).not.toBeInTheDocument();
+    await waitFor(() => expect(posts(m)).toHaveLength(2));
+  });
+});
+
+describe("booking link", () => {
+  beforeEach(() => authStore.setToken("tok"));
+  afterEach(() => {
+    authStore.clear();
+    vi.unstubAllGlobals();
+  });
+
+  async function withDraft() {
+    const m = setup("/audit/1", (url) =>
+      url.endsWith("/audit/") ? json(201, AUDIT) : json(201, { id: 3, finding_id: 7, subject: "Subj", body: "Body text" }),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Audit website/ }));
+    await user.click(await screen.findByRole("button", { name: "Generate draft" }));
+    await screen.findByLabelText("Message");
+    return { m, user };
+  }
+
+  it("appends the link once, keeps edits, copies updated body, and makes no extra requests", async () => {
+    const { m, user } = await withDraft();
+    const writeText = vi.fn().mockResolvedValue();
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    await user.type(screen.getByLabelText("Message"), " mine");
+    expect(screen.getByLabelText("Message")).toHaveValue("Body text mine"); // nothing auto-inserted
+    await user.type(screen.getByLabelText(/Booking link/), "https://cal.example/me");
+    await user.click(screen.getByRole("button", { name: "Insert booking link" }));
+    const expected = "Body text mine\n\nIf it\u2019s easier, you can book a 30-minute call here: https://cal.example/me";
+    expect(screen.getByLabelText("Message")).toHaveValue(expected);
+    await user.click(screen.getByRole("button", { name: "Insert booking link" }));
+    expect(screen.getByLabelText("Message")).toHaveValue(expected);
+    expect(screen.getByText(/already in the message/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Copy draft" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    expect(writeText.mock.calls[0][0]).toContain(expected);
+    expect(posts(m)).toHaveLength(2); // audit + draft only
+  });
+
+  it.each(["", "http://cal.example/me", "not a url", "javascript:alert(1)"])("rejects %j", async (bad) => {
+    const { user } = await withDraft();
+    const field = screen.getByLabelText(/Booking link/);
+    if (bad) await user.type(field, bad);
+    await user.click(screen.getByRole("button", { name: "Insert booking link" }));
+    expect(screen.getByLabelText("Message")).toHaveValue("Body text");
+    expect(screen.getByText(/starting with https/)).toBeInTheDocument();
+  });
+});

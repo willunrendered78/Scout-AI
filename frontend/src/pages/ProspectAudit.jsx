@@ -9,6 +9,7 @@ import SuriAvatar from "../components/SuriAvatar";
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Label, LoadingBlock, Spinner, StatusLine, buttonClass, cx, inputClass } from "../components/ui";
 import { formatDate } from "../lib/format";
 import { useResource } from "../lib/useResource";
+import LiveProspectAudit from "./LiveProspectAudit";
 import { usePageMeta, useWorkspace } from "../state/Workspace";
 
 function SourceUrl({ url }) {
@@ -84,6 +85,10 @@ function FindingDetail({ finding, chosen, busy, onChoose, onClear }) {
 }
 
 export default function ProspectAudit() {
+  return isDemo ? <DemoProspectAudit /> : <LiveProspectAudit />;
+}
+
+function DemoProspectAudit() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { setCurrentId } = useWorkspace();
