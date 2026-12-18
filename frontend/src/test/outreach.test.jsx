@@ -1,7 +1,7 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { demoControls } from "../api";
+import { demoControls, setDemoLatency } from "../api";
 import { applyBookingLink, removeBookingLink, wordCount } from "../lib/draft";
 import { renderApp } from "./helpers";
 
@@ -63,5 +63,45 @@ describe("Suri Outreach", () => {
     renderApp("/outreach/3");
     expect((await screen.findByLabelText("Subject")).value).toMatch(/KEEP$/);
     expect(screen.getByText("Restored your unsaved edits.")).toBeInTheDocument();
+  });
+
+  describe("Suri reactions", () => {
+    const head = () => screen.getByTestId("suri-head");
+    const blinks = () => document.querySelector("[data-blink]")?.getAttribute("data-blink") ?? null;
+
+    it("double-blinks once on entry, upright", async () => {
+      renderApp("/outreach/3");
+      await screen.findByLabelText("Subject");
+      expect(head()).toHaveAttribute("data-tilted", "false");
+      expect(blinks()).toBe("double");
+    });
+
+    it("tilts while the draft request is pending, then rights herself and blinks once on success", async () => {
+      setDemoLatency(1);
+      const user = userEvent.setup();
+      renderApp("/outreach/3");
+      await screen.findByLabelText("Subject");
+      await user.click(screen.getByRole("button", { name: "Regenerate" }));
+      await waitFor(() => expect(head()).toHaveAttribute("data-tilted", "true"));
+      expect(screen.getByText("Reading the evidence and drafting…")).toBeInTheDocument();
+      await waitFor(() => expect(head()).toHaveAttribute("data-tilted", "false"), { timeout: 3000 });
+      expect(blinks()).toBe("single");
+      expect(screen.getByText("Drafted from the saved audit")).toBeInTheDocument();
+    });
+
+    it("returns to neutral on error without the success blink", async () => {
+      setDemoLatency(1);
+      const user = userEvent.setup();
+      renderApp("/outreach/3");
+      await screen.findByLabelText("Subject");
+      const before = document.querySelector("[data-blink]");
+      demoControls.set(true);
+      await user.click(screen.getByRole("button", { name: "Regenerate" }));
+      await waitFor(() => expect(head()).toHaveAttribute("data-tilted", "true"));
+      expect(await screen.findByText("Suri couldn't draft this email", {}, { timeout: 3000 })).toBeInTheDocument();
+      expect(head()).toHaveAttribute("data-tilted", "false");
+      expect(blinks()).toBe("double"); // still the entry blink; no single blink was added
+      expect(document.querySelector("[data-blink]")).toBe(before);
+    });
   });
 });

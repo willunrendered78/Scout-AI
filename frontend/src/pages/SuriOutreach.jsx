@@ -43,6 +43,8 @@ export default function SuriOutreach() {
   const [snapshot, setSnapshot] = useState(null);
   const [generating, setGenerating] = useState(false);
   const [genError, setGenError] = useState(null);
+  // Suri's blink: one double blink on entering Outreach, one single blink per successful draft.
+  const [blink, setBlink] = useState({ kind: "double", n: 1 });
   const [confirmRegen, setConfirmRegen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState({ text: "", tone: "muted" });
@@ -114,6 +116,7 @@ export default function SuriOutreach() {
       const d = await api.generateDraft(id, { findingId: chosen.id, bookingLink: linked ? bookingLink : "" });
       setForm((f) => ({ to: f?.to ?? "", subject: d.subject, body: d.body }));
       setMsg({ text: "New draft ready to edit. Nothing has been sent.", tone: "ok" });
+      setBlink((b) => ({ kind: "single", n: b.n + 1 }));
     } catch (err) {
       setGenError(err);
     } finally {
@@ -346,10 +349,12 @@ export default function SuriOutreach() {
 
         <Card className="p-6">
           <div className="flex items-center gap-3.5">
-            <SuriAvatar size={56} />
+            <SuriAvatar size={56} reactive tilted={generating} blink={blink.kind} blinkKey={blink.n} />
             <div>
               <p className="text-xl font-bold">Suri</p>
-              <p className="text-sm text-muted">Drafted from the saved audit</p>
+              <p className="text-sm text-muted" role="status">
+                {generating ? "Reading the evidence and drafting…" : "Drafted from the saved audit"}
+              </p>
             </div>
           </div>
 

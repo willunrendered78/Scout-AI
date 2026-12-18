@@ -99,6 +99,66 @@ select {
   transform: rotate(10deg) scale(1.08);
 }
 
+/* Outreach-only reactive Suri: no idle loop. Tilt follows the real draft state; blinks are an
+   eyelid overlay inside the glasses (the glasses and avatar never move or fade for a blink). */
+.suri-tile-still,
+.suri-icon-still {
+  animation: none;
+}
+.suri-tile-still:hover .suri-icon {
+  transform: none;
+}
+.suri-head {
+  position: relative;
+  display: inline-block;
+  line-height: 0;
+  transform-origin: 50% 88%;
+  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.suri-head[data-tilted="true"] {
+  transform: rotate(6deg);
+}
+.suri-head .suri-icon {
+  display: block;
+}
+.suri-lids {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.suri-lid {
+  position: absolute;
+  top: 32.3%;
+  width: 17.2%;
+  height: 27.1%;
+  border-radius: 50%;
+  background: #f0f0fa;
+  border-bottom: max(1.5px, 0.8%) solid #1b1b24;
+  transform: scaleY(0);
+  transform-origin: 50% 0;
+  opacity: 0;
+}
+.suri-lid-l { left: 27.9%; }
+.suri-lid-r { left: 54.2%; }
+@keyframes suri-blink-double {
+  0%, 100% { transform: scaleY(0); opacity: 1; }
+  18%, 28% { transform: scaleY(1); opacity: 1; }
+  46% { transform: scaleY(0); opacity: 1; }
+  64%, 74% { transform: scaleY(1); opacity: 1; }
+  92% { transform: scaleY(0); opacity: 1; }
+}
+@keyframes suri-blink-single {
+  0%, 100% { transform: scaleY(0); opacity: 1; }
+  35%, 55% { transform: scaleY(1); opacity: 1; }
+  90% { transform: scaleY(0); opacity: 1; }
+}
+.suri-lids-double .suri-lid { animation: suri-blink-double 0.62s ease-in-out 0.25s both; }
+.suri-lids-single .suri-lid { animation: suri-blink-single 0.28s ease-in-out 0.3s both; }
+@media (prefers-reduced-motion: reduce) {
+  .suri-lid { opacity: 0 !important; }
+  .suri-head[data-tilted="true"] { transform: none; }
+}
+
 /* Score ring reveal: sweeps from empty to the real value, once. */
 @keyframes ring-reveal {
   from { stroke-dashoffset: var(--ring-from, 100); }
