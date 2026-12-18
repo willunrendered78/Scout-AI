@@ -22,7 +22,7 @@ function Sidebar() {
   return (
     <aside className="sticky top-0 hidden h-screen w-[280px] shrink-0 flex-col border-r border-line bg-canvas px-5 py-7 lg:flex">
       <Link to="/patrol" className="mb-9 flex items-center gap-3.5 px-1">
-        <LogoMark size={46} />
+        <SuriAvatar size={46} bare />
         <span className="text-[28px] font-extrabold tracking-tight">ScoutAI</span>
       </Link>
       <Label className="mb-3 px-2">Workspace</Label>

@@ -4,7 +4,21 @@ import suri192 from "../assets/suri-192.png";
 // The supplied pearl-white Suri icon, shown as-is (never redrawn) in a dark tile.
 // Optional reactive mode (used by Outreach only): `reactive` stops the idle float, `tilted` leans her,
 // and `blink` ("double" | "single") plays an eyelid-only blink each time `blinkKey` changes.
-export default function SuriAvatar({ size = 48, className = "", reactive = false, tilted = false, blink = null, blinkKey = 0 }) {
+export default function SuriAvatar({ size = 48, className = "", reactive = false, tilted = false, blink = null, blinkKey = 0, bare = false }) {
+  if (bare) {
+    // Logo use: just Suri, no tile behind her, filling the same size x size footprint.
+    return (
+      <img
+        src={suri96}
+        srcSet={`${suri96} 1x, ${suri192} 2x`}
+        alt=""
+        width={size}
+        height={size}
+        className={`suri-icon-still shrink-0 rounded-full ${className}`}
+        draggable="false"
+      />
+    );
+  }
   const img = (
     <img
       src={suri96}
