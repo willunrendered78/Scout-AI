@@ -225,3 +225,66 @@ class ProspectModelsTests(TestCase):
             self.assertEqual(response.status_code, 201)
             self.assertEqual(response.data["provider"], "template")
             self.assertIs(response.data["fallback"], True)
+
+class ProspectDeleteTests(TestCase):
+    """DELETE /api/prospects/<id>/ (fixtures only; never touches real saved data)."""
+
+    def setUp(self):
+        User = get_user_model()
+        self.owner = User.objects.create_user(username="delete_owner")
+        self.other = User.objects.create_user(username="delete_other")
+        self.prospect = Prospect.objects.create(business_name="Doomed Plumbing", city="Raleigh", owner=self.owner)
+        self.finding = WebSiteFinding.objects.create(prospect=self.prospect, source_url="https://example.com", observation="Slow.")
+        self.draft = OutreachDraft.objects.create(finding=self.finding, subject="Hi", body="Body")
+        self.url = f"/api/prospects/{self.prospect.pk}/"
+
+    def client_for(self, user):
+        client = APIClient()
+        token, _ = Token.objects.get_or_create(user=user)
+        client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+        return client
+
+    def test_owner_deletes_prospect_with_204_and_no_body(self):
+        response = self.client_for(self.owner).delete(self.url)
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(response.content)
+        self.assertFalse(Prospect.objects.filter(pk=self.prospect.pk).exists())
+
+    def test_delete_cascades_to_findings_and_drafts(self):
+        self.client_for(self.owner).delete(self.url)
+        self.assertFalse(WebSiteFinding.objects.filter(pk=self.finding.pk).exists())
+        self.assertFalse(OutreachDraft.objects.filter(pk=self.draft.pk).exists())
+
+    def test_delete_leaves_other_prospects_and_their_records_alone(self):
+        keep = Prospect.objects.create(business_name="Keeper", city="Cary", owner=self.owner)
+        keep_finding = WebSiteFinding.objects.create(prospect=keep, source_url="https://keep.example", observation="Ok.")
+        keep_draft = OutreachDraft.objects.create(finding=keep_finding, subject="S", body="B")
+        self.client_for(self.owner).delete(self.url)
+        self.assertTrue(Prospect.objects.filter(pk=keep.pk).exists())
+        self.assertTrue(WebSiteFinding.objects.filter(pk=keep_finding.pk).exists())
+        self.assertTrue(OutreachDraft.objects.filter(pk=keep_draft.pk).exists())
+
+    def test_unauthenticated_delete_is_401_and_deletes_nothing(self):
+        response = APIClient().delete(self.url)
+        self.assertEqual(response.status_code, 401)
+        self.assertTrue(Prospect.objects.filter(pk=self.prospect.pk).exists())
+
+    def test_other_users_prospect_is_404_and_survives_with_its_records(self):
+        response = self.client_for(self.other).delete(self.url)
+        self.assertEqual(response.status_code, 404)
+        self.assertTrue(Prospect.objects.filter(pk=self.prospect.pk).exists())
+        self.assertTrue(WebSiteFinding.objects.filter(pk=self.finding.pk).exists())
+        self.assertTrue(OutreachDraft.objects.filter(pk=self.draft.pk).exists())
+
+    def test_missing_prospect_is_404(self):
+        response = self.client_for(self.owner).delete("/api/prospects/999999/")
+        self.assertEqual(response.status_code, 404)
+
+    def test_deleted_prospect_is_gone_from_the_list_and_cannot_be_deleted_twice(self):
+        client = self.client_for(self.owner)
+        client.delete(self.url)
+        self.assertEqual(client.get("/api/prospects/").json(), [])
+        self.assertEqual(client.delete(self.url).status_code, 404)
+
+    def test_list_endpoint_still_works(self):
+        self.assertEqual(len(self.client_for(self.owner).get("/api/prospects/").json()), 1)

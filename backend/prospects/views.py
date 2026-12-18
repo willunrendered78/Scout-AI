@@ -5,7 +5,7 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.authentication import TokenAuthentication
-from rest_framework.generics import ListCreateAPIView
+from rest_framework.generics import DestroyAPIView, ListCreateAPIView
 from rest_framework.permissions import IsAuthenticated
 
 from .models import Prospect, OutreachDraft, WebSiteFinding
@@ -30,6 +30,20 @@ class ProspectList(ListCreateAPIView):
 
         def perform_create(self, serializer):
             serializer.save(owner=self.request.user)
+
+class ProspectDetail(DestroyAPIView):
+    """DELETE /api/prospects/<id>/. Owner only; another user's prospect is a 404.
+
+    Deleting cascades (models.CASCADE) to the prospect's WebSiteFindings and, through them,
+    their OutreachDrafts.
+    """
+    authentication_classes = [TokenAuthentication]
+    permission_classes = [IsAuthenticated]
+    lookup_url_kwarg = "prospect_id"
+
+    def get_queryset(self):
+        return Prospect.objects.filter(owner=self.request.user)
+
 
 class ProspectDraftCreate(APIView):
     authentication_classes = [TokenAuthentication]

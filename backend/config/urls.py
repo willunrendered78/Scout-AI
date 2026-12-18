@@ -16,13 +16,14 @@ Including another URLconf
 """
 from django.contrib import admin
 from django.urls import path
-from prospects.views import ProspectList, ProspectDraftCreate, ProspectAuditCreate
+from prospects.views import ProspectList, ProspectDetail, ProspectDraftCreate, ProspectAuditCreate
 from rest_framework.authtoken.views import obtain_auth_token
 
 
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/prospects/', ProspectList.as_view(), name="Prospect-list"),
+    path('api/prospects/<int:prospect_id>/', ProspectDetail.as_view(), name="prospect-detail"),
     path('api/prospects/<int:prospect_id>/drafts/', ProspectDraftCreate.as_view(), name="prospect-draft-create"),
     path('api/auth/token/', obtain_auth_token, name="api-token-auth"),
     path("api/prospects/<int:prospect_id>/audit/", ProspectAuditCreate.as_view(), name="prospect-audit"),

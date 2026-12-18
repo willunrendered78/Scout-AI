@@ -7,6 +7,8 @@ import AddProspectDialog from "../components/AddProspectDialog";
 import { IconArrow, IconList, IconMap, IconPlus, IconSearch } from "../components/icons";
 import GoogleProspectMap from "../components/GoogleProspectMap";
 import ProspectMap from "../components/ProspectMap";
+import ProspectActionsMenu from "../components/ProspectActionsMenu";
+import DeleteProspectDialog from "../components/DeleteProspectDialog";
 import { Button, Card, EmptyState, ErrorState, Label, LoadingBlock, StatusLine, cx, inputClass } from "../components/ui";
 import { useResource } from "../lib/useResource";
 import { usePageMeta, useWorkspace } from "../state/Workspace";
@@ -15,16 +17,18 @@ const CHIPS = [{ id: "all", label: "All" }, ...CATEGORIES];
 
 export default function ScoutPatrol() {
   const navigate = useNavigate();
-  const { setCurrentId } = useWorkspace();
+  const { currentId, setCurrentId } = useWorkspace();
   usePageMeta({ title: "Scout Patrol", crumbs: [{ label: "Workspace" }, { label: "Scout Patrol" }] });
 
-  const { status, data, error, reload } = useResource(() => api.listProspects(), []);
+  const { status, data, error, reload, setData } = useResource(() => api.listProspects(), []);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
   const [pickedId, setPickedId] = useState(null);
   const [addOpen, setAddOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [notice, setNotice] = useState("");
+  const [deleting, setDeleting] = useState(null);
+  const listHeading = useRef(null);
   const itemRefs = useRef({});
 
   const prospects = data ?? [];
@@ -73,6 +77,16 @@ export default function ScoutPatrol() {
     setNotice(`Added ${p.name}. Open its record to add a website and run an audit.`);
   }
 
+  // Called only after the API confirmed the delete (204): drop the row and any selection pointing at it.
+  function onDeleted(p) {
+    setDeleting(null);
+    setData((rows) => (rows ?? []).filter((r) => String(r.id) !== String(p.id)));
+    if (String(pickedId) === String(p.id)) setPickedId(null);
+    if (currentId != null && String(currentId) === String(p.id)) setCurrentId(null);
+    setNotice(`Deleted ${p.name}.`);
+    listHeading.current?.focus();
+  }
+
   return (
     <div>
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -92,7 +106,9 @@ export default function ScoutPatrol() {
       <div className="mt-4 grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,3.4fr)]">
         <Card className="p-6">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-2xl font-bold tracking-tight">Saved prospects</h2>
+            <h2 ref={listHeading} tabIndex={-1} className="text-2xl font-bold tracking-tight outline-none">
+              Saved prospects
+            </h2>
             <span className="font-mono text-sm text-mint" aria-label={`${filtered.length} shown`}>
               {String(filtered.length).padStart(2, "0")}
             </span>
@@ -166,7 +182,7 @@ export default function ScoutPatrol() {
                   const isSel = String(p.id) === String(selectedId);
                   const attention = p.stage === "needs_audit" || p.stage === "meeting_booked";
                   return (
-                    <li key={p.id}>
+                    <li key={p.id} className="relative">
                       <button
                         type="button"
                         ref={(el) => {
@@ -178,6 +194,7 @@ export default function ScoutPatrol() {
                         onDoubleClick={() => open(p.id)}
                         className={cx(
                           "w-full rounded-xl border px-4 py-3.5 text-left transition-colors",
+                          !isDemo && "pr-16",
                           isSel ? "border-mint/45 bg-mint-dim/70" : "border-line bg-panel hover:border-line-strong hover:bg-raised",
                         )}
                       >
@@ -192,6 +209,7 @@ export default function ScoutPatrol() {
                           <span className={cx("shrink-0 font-semibold", attention ? "text-mint" : "text-muted")}>{stageLabel(p.stage)}</span>
                         </span>
                       </button>
+                      {!isDemo ? <ProspectActionsMenu name={p.name} onDelete={() => setDeleting(p)} /> : null}
                     </li>
                   );
                 })}
@@ -235,6 +253,7 @@ export default function ScoutPatrol() {
         </Card>
       </div>
 
+      {deleting ? <DeleteProspectDialog prospect={deleting} onClose={() => setDeleting(null)} onDeleted={onDeleted} /> : null}
       <AddProspectDialog open={addOpen} onClose={() => setAddOpen(false)} onCreated={onCreated} />
     </div>
   );

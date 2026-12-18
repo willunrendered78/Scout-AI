@@ -31,10 +31,12 @@ async function request(path, { method = "GET", body, auth = true } = {}) {
     throw new ApiError("Couldn't reach the ScoutAI API. Check that the backend is running and try again.", { code: "network", cause });
   }
   let data = null;
-  try {
-    data = await res.json();
-  } catch {
-    /* empty or non-JSON body */
+  if (res.status !== 204) {
+    try {
+      data = await res.json();
+    } catch {
+      /* empty or non-JSON body */
+    }
   }
   if (!res.ok) {
     if (auth && res.status === 401) {
@@ -97,6 +99,16 @@ export const liveAdapter = {
       return toProspect(await request("/api/prospects/", { method: "POST", body }));
     } catch (e) {
       if (e.code === "bad_request") throw new ApiError("The API rejected these details. Check the name, city and website, then try again.", { code: "bad_request" });
+      throw e;
+    }
+  },
+
+  // DELETE /api/prospects/{id}/ -> 204 with no body (cascades to the prospect's audits and drafts server-side).
+  async deleteProspect(id) {
+    try {
+      await request(`/api/prospects/${encodeURIComponent(id)}/`, { method: "DELETE" });
+    } catch (e) {
+      if (e.status === 404) throw new ApiError("That prospect no longer exists in your list. Refresh the list.", { code: "not_found" });
       throw e;
     }
   },

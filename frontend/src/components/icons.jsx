@@ -19,6 +19,7 @@ export const IconClose = make(<path d="m6 6 12 12M18 6 6 18" />);
 export const IconMap = make(<><path d="m9 5-5 2v12l5-2 6 2 5-2V5l-5 2-6-2Z" /><path d="M9 5v12m6-10v12" /></>);
 export const IconList = make(<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />);
 export const IconCopy = make(<><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></>);
+export const IconMore = make(<path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="3" />);
 export const IconSpark = make(<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6.3 6.3l2.4 2.4M15.3 15.3l2.4 2.4M17.7 6.3l-2.4 2.4M8.7 15.3l-2.4 2.4" />);
 
 export function LogoMark({ size = 40 }) {

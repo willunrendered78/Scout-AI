@@ -7,6 +7,7 @@ const BTN_BASE =
 const BTN = {
   primary: "bg-mint text-mint-ink hover:bg-[#a9f0e1]",
   secondary: "border border-line-strong bg-panel text-ink hover:bg-raised",
+  danger: "bg-rose text-black hover:bg-rose/85",
   ghost: "text-soft hover:bg-raised hover:text-ink",
 };
 
