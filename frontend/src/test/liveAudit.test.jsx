@@ -246,4 +246,48 @@ describe("saved audit", () => {
     setup("/audit/1", () => json(500, {}), () => json(404, { detail: "Not found." }));
     expect(await screen.findByText(/Couldn't load this prospect/)).toBeInTheDocument();
   });
+  describe("live outreach Suri reactions", () => {
+    const head = () => screen.getByTestId("suri-head");
+    const blinkKind = () => document.querySelector("[data-blink]")?.getAttribute("data-blink") ?? null;
+
+    it("double-blinks once on entry, upright, beside the evidence card", async () => {
+      setupOutreach("/outreach/1", () => json(500, {}), () => json(200, SAVED));
+      await screen.findByRole("button", { name: "Generate draft" });
+      expect(head()).toHaveAttribute("data-tilted", "false");
+      expect(blinkKind()).toBe("double");
+      expect(screen.getByText("Based on this finding")).toBeInTheDocument();
+    });
+
+    it("tilts while the real draft request is pending, then blinks once on success", async () => {
+      let release;
+      const m = setupOutreach("/outreach/1", () => new Promise((r) => (release = () => r(json(201, { id: 3, finding_id: 9, subject: "S", body: "Hello" })))), () => json(200, SAVED));
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Generate draft" }));
+      await waitFor(() => expect(head()).toHaveAttribute("data-tilted", "true"));
+      expect(screen.getByText("Reading the evidence and drafting…")).toBeInTheDocument();
+      expect(posts(m)).toHaveLength(1);
+      release();
+      expect(await screen.findByLabelText("Message")).toHaveValue("Hello");
+      expect(head()).toHaveAttribute("data-tilted", "false");
+      expect(blinkKind()).toBe("single");
+    });
+
+    it("returns to neutral on error with no success blink", async () => {
+      setupOutreach("/outreach/1", () => json(500, { detail: "boom" }), () => json(200, SAVED));
+      const user = userEvent.setup();
+      await screen.findByRole("button", { name: "Generate draft" });
+      const before = document.querySelector("[data-blink]");
+      await user.click(screen.getByRole("button", { name: "Generate draft" }));
+      expect(await screen.findByText("The draft couldn't be generated")).toBeInTheDocument();
+      expect(head()).toHaveAttribute("data-tilted", "false");
+      expect(blinkKind()).toBe("double");
+      expect(document.querySelector("[data-blink]")).toBe(before);
+    });
+
+    it("does not render the reactive Suri on the audit route", async () => {
+      setup("/audit/1", () => json(500, {}), () => json(200, SAVED));
+      await screen.findByRole("button", { name: "Generate draft" });
+      expect(screen.queryByTestId("suri-head")).not.toBeInTheDocument();
+    });
+  });
 });

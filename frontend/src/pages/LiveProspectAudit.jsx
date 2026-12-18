@@ -5,6 +5,7 @@ import { Badge, Button, Card, EmptyState, ErrorState, Field, Label, LoadingBlock
 import { IconRefresh } from "../components/icons";
 import ProgressSteps from "../components/ProgressSteps";
 import ScoreRing from "../components/ScoreRing";
+import SuriAvatar from "../components/SuriAvatar";
 import { copyText } from "../lib/clipboard";
 import { emailText } from "../lib/draft";
 import { formatDate } from "../lib/format";
@@ -74,6 +75,8 @@ export default function LiveProspectAudit({ view = "audit" }) {
   const [links, setLinks] = useState({}); // id -> booking link input
   const [notes, setNotes] = useState({}); // id -> { text, tone } for booking/copy feedback
   const inFlight = useRef(new Set());
+  // Suri's blink (outreach view): one double blink on entry, one single blink per successful draft.
+  const [blink, setBlink] = useState({ kind: "double", n: 1 });
 
   const patch = (setter, key, value) => setter((m) => ({ ...m, [key]: value }));
 
@@ -128,6 +131,7 @@ export default function LiveProspectAudit({ view = "audit" }) {
       const d = await api.createDraft(pid, audit.findingId);
       patch(setDrafts, pid, { findingId: d.findingId, subject: d.subject, body: d.body });
       patch(setNotes, pid, null);
+      setBlink((b) => ({ kind: "single", n: b.n + 1 }));
     } catch (err) {
       patch(setDraftErr, pid, err);
     } finally {
@@ -164,7 +168,22 @@ export default function LiveProspectAudit({ view = "audit" }) {
 
   const draftSection = audit ? (
     <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,20rem)]">
-      <FindingCard audit={audit} fresh={fresh} className="lg:order-2" />
+      {outreach ? (
+        <div className="space-y-4 lg:order-2">
+          <div className="flex items-center gap-3.5">
+            <SuriAvatar size={56} reactive tilted={drafting} blink={blink.kind} blinkKey={blink.n} />
+            <div>
+              <p className="text-xl font-bold">Suri</p>
+              <p className="text-sm text-muted" role="status">
+                {drafting ? "Reading the evidence and drafting…" : "Drafted from the saved audit"}
+              </p>
+            </div>
+          </div>
+          <FindingCard audit={audit} fresh={fresh} />
+        </div>
+      ) : (
+        <FindingCard audit={audit} fresh={fresh} className="lg:order-2" />
+      )}
       <Card className="p-6 lg:order-1">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-2xl font-bold tracking-tight">Outreach draft</h2>
