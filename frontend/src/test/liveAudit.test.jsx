@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -289,5 +289,128 @@ describe("saved audit", () => {
       await screen.findByRole("button", { name: "Generate draft" });
       expect(screen.queryByTestId("suri-head")).not.toBeInTheDocument();
     });
+  });
+});
+
+describe("draft source label", () => {
+  beforeEach(() => authStore.setToken("tok"));
+  afterEach(() => {
+    authStore.clear();
+    vi.unstubAllGlobals();
+  });
+  const SAVED9 = { finding_id: 9, observation: "Saved: slow mobile load.", source_url: "https://acme.test", checked_at: "2026-03-05T12:00:00Z" };
+  const CASES = [
+    ["claude", false, "Drafted with Claude"],
+    ["template", false, "Template draft"],
+    ["template", true, "Claude unavailable. Used a template."],
+  ];
+
+  it("is neutral before any draft exists", async () => {
+    setupOutreach("/outreach/1", () => json(201, {}), () => json(200, SAVED9));
+    expect(await screen.findByTestId("draft-source")).toHaveTextContent("No draft yet.");
+    expect(screen.queryByText(/Claude/)).not.toBeInTheDocument();
+  });
+
+  for (const [provider, fallback, label] of CASES) {
+    it(`outreach shows "${label}" and keeps it after edits and a booking link`, async () => {
+      setupOutreach("/outreach/1", () => json(201, { id: 3, finding_id: 9, subject: "S", body: "Hello", provider, fallback }), () => json(200, SAVED9));
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Generate draft" }));
+      await screen.findByLabelText("Message");
+      expect(screen.getByTestId("draft-source")).toHaveTextContent(label);
+      await user.type(screen.getByLabelText("Message"), " more");
+      await user.type(screen.getByLabelText(/Booking link/), "https://cal.test/x");
+      await user.click(screen.getByRole("button", { name: "Insert booking link" }));
+      expect(screen.getByLabelText("Message").value).toContain("https://cal.test/x");
+      expect(screen.getByTestId("draft-source")).toHaveTextContent(label);
+      expect(screen.getByText("Not sent")).toBeInTheDocument();
+    });
+  }
+
+  it("audit view shows the label too, and never says Claude without provider claude", async () => {
+    setup("/audit/1", () => json(201, { id: 3, finding_id: 9, subject: "S", body: "B", fallback: false }), () => json(200, SAVED9));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Generate draft" }));
+    await screen.findByLabelText("Message");
+    expect(screen.getByTestId("draft-source")).toHaveTextContent("Draft source not reported");
+    expect(screen.queryByText(/Claude/)).not.toBeInTheDocument();
+  });
+
+  it("audit view shows the Claude label", async () => {
+    setup("/audit/1", () => json(201, { id: 3, finding_id: 9, subject: "S", body: "B", provider: "claude", fallback: false }), () => json(200, SAVED9));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Generate draft" }));
+    await screen.findByLabelText("Message");
+    expect(screen.getByTestId("draft-source")).toHaveTextContent("Drafted with Claude");
+  });
+});
+
+describe("default booking link", () => {
+  beforeEach(() => authStore.setToken("tok"));
+  afterEach(() => {
+    authStore.clear();
+    vi.unstubAllGlobals();
+  });
+  const SAVED9 = { finding_id: 9, observation: "Saved: slow mobile load.", source_url: "https://acme.test", checked_at: "2026-03-05T12:00:00Z" };
+  const BODY = "Hi Acme,\n\nI noticed your site loads slowly.\n\nThanks,\nWill";
+  const URL1 = "https://cal.test/will";
+  const draftReply = (body = BODY, provider = "template") => () => json(201, { id: 3, finding_id: 9, subject: "S", body, provider, fallback: false });
+  const count = (text, needle) => text.split(needle).length - 1;
+
+  async function generate(user, { link, toggle }) {
+    if (link !== undefined) await user.type(await screen.findByLabelText(/Booking link/), link);
+    if (toggle) await user.click(screen.getByLabelText("Include my booking link in new drafts"));
+    await user.click(await screen.findByRole("button", { name: "Generate draft" }));
+    return screen.findByLabelText("Message");
+  }
+
+  it("enabled: inserts once above the sign-off with no extra request, keeping the provider label", async () => {
+    const m = setupOutreach("/outreach/1", draftReply(BODY, "claude"), () => json(200, SAVED9));
+    const user = userEvent.setup();
+    const msg = await generate(user, { link: URL1, toggle: true });
+    expect(count(msg.value, URL1)).toBe(1);
+    expect(msg.value.indexOf(URL1)).toBeLessThan(msg.value.indexOf("Thanks,"));
+    expect(msg.value).toContain("30-minute");
+    expect(posts(m)).toHaveLength(1);
+    expect(screen.getByTestId("draft-source")).toHaveTextContent("Drafted with Claude");
+    expect(screen.getByText("Not sent")).toBeInTheDocument();
+  });
+
+  it("disabled: leaves the draft alone, and changing the toggle later does not touch it", async () => {
+    setupOutreach("/outreach/1", draftReply(), () => json(200, SAVED9));
+    const user = userEvent.setup();
+    const msg = await generate(user, { link: URL1 });
+    expect(msg.value).toBe(BODY);
+    await user.click(screen.getByLabelText("Include my booking link in new drafts"));
+    expect(screen.getByLabelText("Message")).toHaveValue(BODY);
+  });
+
+  it("invalid link: not inserted, explains why", async () => {
+    setupOutreach("/outreach/1", draftReply(), () => json(200, SAVED9));
+    const user = userEvent.setup();
+    const msg = await generate(user, { link: "http://insecure.test", toggle: true });
+    expect(msg.value).toBe(BODY);
+    expect(screen.getByText(/Booking link not added/)).toBeInTheDocument();
+  });
+
+  it("already present: not duplicated", async () => {
+    setupOutreach("/outreach/1", draftReply(`${BODY}\n\nBook: ${URL1}`), () => json(200, SAVED9));
+    const user = userEvent.setup();
+    const msg = await generate(user, { link: URL1, toggle: true });
+    expect(count(msg.value, URL1)).toBe(1);
+  });
+
+  it("keeps the link and toggle across routes in the session and clears them on sign-out", async () => {
+    setupOutreach("/outreach/1", draftReply(), () => json(200, SAVED9));
+    const user = userEvent.setup();
+    await generate(user, { link: URL1, toggle: true });
+    cleanup();
+    setup("/audit/1", draftReply(), () => json(200, SAVED9));
+    expect(await screen.findByLabelText(/Booking link/)).toHaveValue(URL1);
+    expect(screen.getByLabelText("Include my booking link in new drafts")).toBeChecked();
+    cleanup();
+    authStore.clear();
+    authStore.setToken("tok");
+    setup("/audit/1", draftReply(), () => json(200, SAVED9));
+    expect(await screen.findByLabelText(/Booking link/)).toHaveValue("");
+    expect(screen.getByLabelText("Include my booking link in new drafts")).not.toBeChecked();
   });
 });

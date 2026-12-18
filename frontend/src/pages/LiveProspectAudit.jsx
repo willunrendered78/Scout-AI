@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
+import { bookingPrefs } from "../api/bookingPrefs";
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Label, LoadingBlock, Spinner, StatusLine, buttonClass, inputClass } from "../components/ui";
 import { IconRefresh } from "../components/icons";
 import ProgressSteps from "../components/ProgressSteps";
@@ -23,6 +24,25 @@ function parseHttps(value) {
   } catch {
     return null;
   }
+}
+
+// Source label for a draft. Only an explicit provider "claude" (without a fallback flag) is called Claude.
+function draftSource(d) {
+  if (!d) return "No draft yet. Nothing is sent.";
+  if (d.fallback === true) return "Claude unavailable. Used a template.";
+  if (d.provider === "claude") return "Drafted with Claude";
+  if (d.provider === "template") return "Template draft";
+  return "Draft source not reported";
+}
+
+// New-draft insertion: one paragraph above the sign-off when there is one, else at the end. Never twice.
+export function withBookingLine(body, href, raw) {
+  if (body.includes(href) || (raw && body.includes(raw))) return body;
+  const parts = body.replace(/\s+$/, "").split("\n\n");
+  const line = BOOKING_LINE(href);
+  if (parts.length < 3) return `${parts.join("\n\n")}\n\n${line}`;
+  parts.splice(parts.length - 1, 0, line);
+  return parts.join("\n\n");
 }
 
 // "Based on this finding": the real saved observation (and when it was checked, if the API says).
@@ -72,7 +92,8 @@ export default function LiveProspectAudit({ view = "audit" }) {
   const [draftBusy, setDraftBusy] = useState({});
   const [auditErr, setAuditErr] = useState({});
   const [draftErr, setDraftErr] = useState({});
-  const [links, setLinks] = useState({}); // id -> booking link input
+  const [links, setLinks] = useState({}); // id -> booking link input (falls back to the session default)
+  const [useDefault, setUseDefault] = useState(() => bookingPrefs.get().enabled);
   const [notes, setNotes] = useState({}); // id -> { text, tone } for booking/copy feedback
   const inFlight = useRef(new Set());
   // Suri's blink (outreach view): one double blink on entry, one single blink per successful draft.
@@ -129,8 +150,20 @@ export default function LiveProspectAudit({ view = "audit" }) {
     patch(setDraftErr, pid, null);
     try {
       const d = await api.createDraft(pid, audit.findingId);
-      patch(setDrafts, pid, { findingId: d.findingId, subject: d.subject, body: d.body });
-      patch(setNotes, pid, null);
+      let body = d.body;
+      let note = null;
+      if (useDefault) {
+        const raw = (links[pid] ?? bookingPrefs.get().link).trim();
+        const url = parseHttps(raw);
+        if (!url) note = { text: "Booking link not added: enter a full link starting with https://", tone: "error" };
+        else if (body.includes(raw) || body.includes(url.href)) note = { text: "That booking link is already in the message.", tone: "muted" };
+        else {
+          body = withBookingLine(body, url.href, raw);
+          note = { text: "Booking link added to the new draft.", tone: "ok" };
+        }
+      }
+      patch(setDrafts, pid, { findingId: d.findingId, subject: d.subject, body, provider: d.provider, fallback: d.fallback });
+      patch(setNotes, pid, note);
       setBlink((b) => ({ kind: "single", n: b.n + 1 }));
     } catch (err) {
       patch(setDraftErr, pid, err);
@@ -166,6 +199,20 @@ export default function LiveProspectAudit({ view = "audit" }) {
     { label: "Draft", state: draft ? "done" : audit ? "current" : "todo" },
   ];
 
+  const bookingToggle = (
+    <label className="flex items-center gap-2 text-sm text-soft">
+      <input
+        type="checkbox"
+        checked={useDefault}
+        onChange={(e) => {
+          setUseDefault(e.target.checked);
+          bookingPrefs.set({ enabled: e.target.checked });
+        }}
+      />
+      Include my booking link in new drafts
+    </label>
+  );
+
   const draftSection = audit ? (
     <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,20rem)]">
       {outreach ? (
@@ -189,7 +236,10 @@ export default function LiveProspectAudit({ view = "audit" }) {
           <h2 className="text-2xl font-bold tracking-tight">Outreach draft</h2>
           <Badge tone="amber">Not sent</Badge>
         </div>
-        <p className="mt-2 text-sm text-soft">Built from the audit finding using the template provider. It is not live Claude output, and nothing is sent.</p>
+        <p className="mt-2 text-sm text-soft">
+          <span data-testid="draft-source">{draftSource(draft)}</span>
+          {draft ? " Nothing is sent." : null}
+        </p>
         {draftErr[pid] ? <ErrorState className="mt-4" title="The draft couldn't be generated" error={draftErr[pid]} /> : null}
         {draft ? (
           <div className="mt-5 space-y-5">
@@ -207,17 +257,40 @@ export default function LiveProspectAudit({ view = "audit" }) {
                   inputMode="url"
                   placeholder="https://"
                   className={`${inputClass} min-w-0 flex-1`}
-                  value={links[pid] ?? ""}
-                  onChange={(e) => patch(setLinks, pid, e.target.value)}
+                  value={links[pid] ?? bookingPrefs.get().link}
+                  onChange={(e) => {
+                    patch(setLinks, pid, e.target.value);
+                    bookingPrefs.set({ link: e.target.value });
+                  }}
                 />
                 <Button onClick={insertBookingLink}>Insert booking link</Button>
               </div>
             </Field>
+            {bookingToggle}
             <StatusLine tone={notes[pid]?.tone ?? "muted"}>{notes[pid]?.text ?? ""}</StatusLine>
             <Button onClick={copyDraft} disabled={!draft.subject.trim() && !draft.body.trim()}>
               Copy draft
             </Button>
             <StatusLine tone="muted">Edits stay in this page. The prospect hasn&apos;t been marked contacted.</StatusLine>
+          </div>
+        ) : null}
+        {!draft ? (
+          <div className="mt-5 space-y-3">
+            <Field label="Booking link (optional)" htmlFor="live-booking-link" hint="Used only if you turn on the option below.">
+              <input
+                id="live-booking-link"
+                type="url"
+                inputMode="url"
+                placeholder="https://"
+                className={`${inputClass} min-w-0`}
+                value={links[pid] ?? bookingPrefs.get().link}
+                onChange={(e) => {
+                  patch(setLinks, pid, e.target.value);
+                  bookingPrefs.set({ link: e.target.value });
+                }}
+              />
+            </Field>
+            {bookingToggle}
           </div>
         ) : null}
         <Button className="mt-5" variant={draft ? "secondary" : "primary"} onClick={generateDraft} disabled={drafting}>

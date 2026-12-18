@@ -24,6 +24,8 @@ services:
       POSTGRES_USER: "${POSTGRES_USER}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"
       PAGESPEED_API_KEY: "${PAGESPEED_API_KEY:-}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      SURI_DRAFT_PROVIDER: "${SURI_DRAFT_PROVIDER:-template}"
     depends_on:
       db:
         condition: service_healthy

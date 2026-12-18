@@ -7,7 +7,6 @@ from rest_framework.test import APIClient
 from .models import Prospect
 
 from unittest.mock import patch
-from rest_framework.test import APIClient
 # Create your tests here.
 class ProspectModelsTests(TestCase):
     def build_prospect(self, **overrides):
@@ -195,3 +194,34 @@ class ProspectModelsTests(TestCase):
             mock_audit.assert_not_called()
 
         self.assertFalse(WebSiteFinding.objects.filter(prospect=prospect).exists())
+
+
+    def test_claude_draft_and_template_fallback(self):
+        user = get_user_model().objects.create_user(username="suri_owner")
+        prospect = self.build_prospect(owner=user)
+        prospect.save()
+        finding = WebSiteFinding.objects.create(
+            prospect=prospect,
+            source_url="https://example.com/",
+            observation="Mobile Lighthouse performance: 91/100.",
+        )
+        client = APIClient()
+        client.force_authenticate(user=user)
+        url = f"/api/prospects/{prospect.pk}/drafts/"
+        payload = {"finding_id": finding.pk}
+
+        with patch.dict("os.environ", {"SURI_DRAFT_PROVIDER": "claude"}), patch(
+            "prospects.views.generate_claude_outreach_draft"
+        ) as claude:
+            claude.return_value = {"subject": "A quick question", "body": "Hello!"}
+            response = client.post(url, payload, format="json")
+            self.assertEqual(response.status_code, 201)
+            self.assertEqual(response.data["provider"], "claude")
+            self.assertIs(response.data["fallback"], False)
+            claude.assert_called_once_with(prospect.business_name, finding.observation)
+
+            claude.side_effect = TimeoutError("Simulated timeout")
+            response = client.post(url, payload, format="json")
+            self.assertEqual(response.status_code, 201)
+            self.assertEqual(response.data["provider"], "template")
+            self.assertIs(response.data["fallback"], True)

@@ -142,14 +142,14 @@ export const liveAdapter = {
     }
   },
 
-  // POST /api/prospects/{id}/drafts/ with {finding_id}. Template provider, nothing is sent.
+  // POST /api/prospects/{id}/drafts/ with {finding_id}. Returns provider ("claude" | "template") and fallback; nothing is sent.
   async createDraft(id, findingId) {
     try {
       const d = await request(`/api/prospects/${encodeURIComponent(id)}/drafts/`, { method: "POST", body: { finding_id: findingId } });
       if (!d || typeof d.subject !== "string" || typeof d.body !== "string") {
         throw new ApiError("The draft came back in an unexpected shape.", { code: "bad_response" });
       }
-      return { prospectId: String(id), findingId: d.finding_id ?? findingId, subject: d.subject, body: d.body };
+      return { prospectId: String(id), findingId: d.finding_id ?? findingId, subject: d.subject, body: d.body, provider: typeof d.provider === "string" ? d.provider : null, fallback: d.fallback === true };
     } catch (e) {
       if (e.status === 400 || e.status === 404) throw new ApiError("That finding doesn't belong to this prospect. Run the audit again.", { code: "bad_request" });
       throw e;

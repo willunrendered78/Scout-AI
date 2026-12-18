@@ -1,3 +1,4 @@
+import os
 from django.shortcuts import get_object_or_404
 
 from rest_framework import status
@@ -10,7 +11,7 @@ from rest_framework.permissions import IsAuthenticated
 from .models import Prospect, OutreachDraft, WebSiteFinding
 from .serializers import ProspectSerializer, DraftRequestSerializer
 
-from .services import generate_outreach_draft, run_mobile_audit
+from .services import generate_outreach_draft, run_mobile_audit, generate_claude_outreach_draft
 
 from urllib.error import URLError
 
@@ -45,13 +46,28 @@ class ProspectDraftCreate(APIView):
             prospect=prospect,
         )
 
-        content = generate_outreach_draft(finding.observation)
+        provider = "template"
+        fallback = False
+        if os.getenv("SURI_DRAFT_PROVIDER") == "claude":
+            try:
+                content = generate_claude_outreach_draft(
+                    prospect.business_name, finding.observation
+                )
+            except (OSError, ValueError, KeyError, TypeError):
+                content = generate_outreach_draft(finding.observation)
+                fallback = True
+            else:
+                provider = "claude"
+        else:
+            content = generate_outreach_draft(finding.observation)
+            
         draft = OutreachDraft.objects.create(
             finding=finding, subject=content["subject"], body=content["body"]
         )
         return Response(
             {"id": draft.pk, "finding_id": draft.finding_id,
-             "subject": draft.subject, "body": draft.body},
+             "subject": draft.subject, "body": draft.body,
+             "provider": provider, "fallback": fallback},
             status=status.HTTP_201_CREATED,
         )
 class ProspectAuditCreate(APIView):
