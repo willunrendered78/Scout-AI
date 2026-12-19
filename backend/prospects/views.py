@@ -14,14 +14,14 @@ from .serializers import ProspectSerializer, DraftRequestSerializer
 from .services import generate_outreach_draft, run_mobile_audit, generate_claude_outreach_draft
 
 from urllib.error import URLError
-
+from config.authentication import CookieJWTAuthentication
 
 
 # Create your views here.
 class ProspectList(ListCreateAPIView):
 
         serializer_class = ProspectSerializer
-        authentication_classes = [TokenAuthentication]
+        authentication_classes = [CookieJWTAuthentication,TokenAuthentication]
         permission_classes = [IsAuthenticated]
 
 
@@ -37,7 +37,7 @@ class ProspectDetail(DestroyAPIView):
     Deleting cascades (models.CASCADE) to the prospect's WebSiteFindings and, through them,
     their OutreachDrafts.
     """
-    authentication_classes = [TokenAuthentication]
+    authentication_classes = [CookieJWTAuthentication,TokenAuthentication]
     permission_classes = [IsAuthenticated]
     lookup_url_kwarg = "prospect_id"
 
@@ -46,7 +46,7 @@ class ProspectDetail(DestroyAPIView):
 
 
 class ProspectDraftCreate(APIView):
-    authentication_classes = [TokenAuthentication]
+    authentication_classes = [CookieJWTAuthentication,TokenAuthentication]
     permission_classes = [IsAuthenticated]
 
     def post(self, request, prospect_id):
@@ -85,7 +85,7 @@ class ProspectDraftCreate(APIView):
             status=status.HTTP_201_CREATED,
         )
 class ProspectAuditCreate(APIView):
-    authentication_classes = [TokenAuthentication]
+    authentication_classes = [CookieJWTAuthentication,TokenAuthentication]
     permission_classes = [IsAuthenticated]
 
     def post(self, request, prospect_id):
