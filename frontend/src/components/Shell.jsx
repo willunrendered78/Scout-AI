@@ -1,10 +1,10 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
 import { api, demoControls, isDemo, resetDemoData } from "../api";
 import { useWorkspace } from "../state/Workspace";
 import { IconAudit, IconOutreach, IconPatrol, LogoMark } from "./icons";
 import SuriAvatar from "./SuriAvatar";
-import { Button, Label, cx } from "./ui";
+import { Button, Label, Spinner, cx } from "./ui";
 
 function useNavItems() {
   const { currentId } = useWorkspace();
@@ -90,7 +90,19 @@ function MobileNav() {
 }
 
 function TopBar() {
-  const { crumbs, setCurrentId } = useWorkspace();
+  const { crumbs } = useWorkspace();
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState(false);
+  async function onSignOut() {
+    setSigningOut(true);
+    setSignOutError(false);
+    try {
+      await api.signOut(); // resolves only after the server's 204; App then clears the selection and booking link
+    } catch {
+      setSignOutError(true);
+      setSigningOut(false);
+    }
+  }
   return (
     <header className="flex min-h-[80px] items-center justify-between gap-4 border-b border-line px-5 md:px-10">
       <div className="flex min-w-0 items-center gap-3">
@@ -129,14 +141,13 @@ function TopBar() {
           <span className="rounded-full bg-raised px-4 py-2 font-mono text-xs font-bold uppercase tracking-[0.14em] text-soft">
             Live API
           </span>
-          <Button
-            variant="ghost"
-            onClick={() => {
-              setCurrentId(null);
-              api.signOut(); // clears the token; the prospect list unmounts with the workspace
-            }}
-          >
-            Sign out
+          {signOutError ? (
+            <span role="alert" className="max-w-[16rem] text-sm text-rose">
+              Couldn't sign out. Check your connection and try again.
+            </span>
+          ) : null}
+          <Button variant="ghost" disabled={signingOut} onClick={onSignOut}>
+            {signingOut ? <Spinner /> : null} {signingOut ? "Signing out…" : signOutError ? "Try sign out again" : "Sign out"}
           </Button>
         </div>
       )}

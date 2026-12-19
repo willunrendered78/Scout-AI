@@ -1,6 +1,7 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
-import { isDemo } from "./api";
+import { api, isDemo } from "./api";
+import { useWorkspace } from "./state/Workspace";
 import LiveProspectAudit from "./pages/LiveProspectAudit";
 import { authStore } from "./api/authStore";
 import SignIn from "./pages/SignIn";
@@ -8,7 +9,7 @@ import Shell from "./components/Shell";
 import ProspectAudit from "./pages/ProspectAudit";
 import ScoutPatrol from "./pages/ScoutPatrol";
 import SuriOutreach from "./pages/SuriOutreach";
-import { EmptyState, buttonClass } from "./components/ui";
+import { EmptyState, ErrorState, Spinner, buttonClass } from "./components/ui";
 import { Link } from "react-router-dom";
 
 function ChooseProspect({ what }) {
@@ -34,9 +35,46 @@ function ChooseProspect({ what }) {
   );
 }
 
+function CheckingSession({ error, onRetry }) {
+  return (
+    <main className="flex min-h-screen items-center justify-center px-5 py-10">
+      <div className="w-full max-w-md">
+        {error ? (
+          <ErrorState title="Couldn't check your session" error={error} onRetry={onRetry} />
+        ) : (
+          <p role="status" className="flex items-center justify-center gap-3 text-soft">
+            <Spinner /> Checking your session…
+          </p>
+        )}
+      </div>
+    </main>
+  );
+}
+
 export default function App() {
-  const token = useSyncExternalStore(authStore.subscribe, authStore.getToken);
-  if (!isDemo && !token) return <SignIn />;
+  const session = useSyncExternalStore(authStore.subscribe, authStore.getState);
+  const { setCurrentId, setBookingLink } = useWorkspace();
+  const [checkError, setCheckError] = useState(null);
+
+  const check = useCallback(() => {
+    setCheckError(null);
+    api.restoreSession().catch((e) => setCheckError(e));
+  }, []);
+
+  useEffect(() => {
+    if (!isDemo && authStore.getState() === "checking") check();
+  }, [check]);
+
+  // Whenever the session ends, drop the selected prospect and booking preference so the next account never sees them.
+  useEffect(() => {
+    if (!isDemo && session === "signedOut") {
+      setCurrentId(null);
+      setBookingLink("");
+    }
+  }, [session, setCurrentId, setBookingLink]);
+
+  if (!isDemo && session === "checking") return <CheckingSession error={checkError} onRetry={check} />;
+  if (!isDemo && session === "signedOut") return <SignIn />;
   return (
     <Routes>
       <Route element={<Shell />}>

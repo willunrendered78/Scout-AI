@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authStore } from "../api/authStore";
+import { signInForTest } from "./liveSession";
 import { liveAdapter } from "../api/liveAdapter";
 import { WorkspaceProvider } from "../state/Workspace";
 import LiveProspectAudit from "../pages/LiveProspectAudit";
@@ -59,7 +60,7 @@ function setupOutreach(path, handler, saved = NONE) {
 const posts = (m) => m.mock.calls.filter(([, i]) => i?.method === "POST");
 
 describe("live audit", () => {
-  beforeEach(() => authStore.setToken("tok"));
+  beforeEach(() => signInForTest());
   afterEach(() => {
     authStore.clear();
     vi.unstubAllGlobals();
@@ -81,7 +82,8 @@ describe("live audit", () => {
     expect(p).toHaveLength(1);
     expect(p[0][0]).toBe("/api/prospects/1/audit/");
     expect(p[0][1].body).toBeUndefined();
-    expect(p[0][1].headers.Authorization).toBe("Token tok");
+    expect(p[0][1].headers.Authorization).toBeUndefined();
+    expect(p[0][1].headers["X-CSRFToken"]).toBe("csrf-test");
   });
 
   it("disables the button with no website", async () => {
@@ -105,7 +107,7 @@ describe("live audit", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: /Audit website/ }));
     expect(await screen.findByText(/Sign in again/)).toBeInTheDocument();
-    expect(authStore.getToken()).toBeNull();
+    expect(authStore.getState()).toBe("signedOut");
   });
 
   it("generates a draft only on click, sends {finding_id}, and the fields are editable", async () => {
@@ -131,7 +133,7 @@ describe("live audit", () => {
 });
 
 describe("booking link", () => {
-  beforeEach(() => authStore.setToken("tok"));
+  beforeEach(() => signInForTest());
   afterEach(() => {
     authStore.clear();
     vi.unstubAllGlobals();
@@ -178,7 +180,7 @@ describe("booking link", () => {
 });
 
 describe("saved audit", () => {
-  beforeEach(() => authStore.setToken("tok"));
+  beforeEach(() => signInForTest());
   afterEach(() => {
     authStore.clear();
     vi.unstubAllGlobals();
@@ -193,7 +195,7 @@ describe("saved audit", () => {
     expect(screen.queryByText(/\/100/)).not.toBeInTheDocument();
     expect(screen.queryByText("Largest Contentful Paint")).not.toBeInTheDocument();
     const get = m.mock.calls.find(([u]) => u === "/api/prospects/1/audit/");
-    expect(get[1].headers.Authorization).toBe("Token tok");
+    expect(get[1].headers.Authorization).toBeUndefined();
     expect(posts(m)).toHaveLength(0);
     await userEvent.setup().click(screen.getByRole("button", { name: "Generate draft" }));
     await screen.findByLabelText("Subject");
@@ -293,7 +295,7 @@ describe("saved audit", () => {
 });
 
 describe("draft source label", () => {
-  beforeEach(() => authStore.setToken("tok"));
+  beforeEach(() => signInForTest());
   afterEach(() => {
     authStore.clear();
     vi.unstubAllGlobals();
@@ -344,7 +346,7 @@ describe("draft source label", () => {
 });
 
 describe("default booking link", () => {
-  beforeEach(() => authStore.setToken("tok"));
+  beforeEach(() => signInForTest());
   afterEach(() => {
     authStore.clear();
     vi.unstubAllGlobals();
@@ -408,7 +410,7 @@ describe("default booking link", () => {
     expect(screen.getByLabelText("Include my booking link in new drafts")).toBeChecked();
     cleanup();
     authStore.clear();
-    authStore.setToken("tok");
+    signInForTest();
     setup("/audit/1", draftReply(), () => json(200, SAVED9));
     expect(await screen.findByLabelText(/Booking link/)).toHaveValue("");
     expect(screen.getByLabelText("Include my booking link in new drafts")).not.toBeChecked();

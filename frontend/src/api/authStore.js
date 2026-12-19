@@ -1,18 +1,22 @@
-// In-memory session token. Deliberately NOT written to localStorage/sessionStorage
-// (a refresh signs you out for now). Never log this value.
-let token = null;
+// In-memory session STATE only: "checking" | "signedIn" | "signedOut".
+// The JWTs live in HttpOnly cookies that JavaScript can't (and must never) read,
+// log or store. Nothing here is written to localStorage/sessionStorage.
+let state = "checking";
 const listeners = new Set();
 
+function set(next) {
+  if (state === next) return;
+  state = next;
+  listeners.forEach((l) => l());
+}
+
 export const authStore = {
-  getToken: () => token,
-  setToken(next) {
-    token = next || null;
-    listeners.forEach((l) => l());
-  },
-  clear() {
-    token = null;
-    listeners.forEach((l) => l());
-  },
+  getState: () => state,
+  isSignedIn: () => state === "signedIn",
+  setSignedIn: () => set("signedIn"),
+  setSignedOut: () => set("signedOut"),
+  setChecking: () => set("checking"),
+  clear: () => set("signedOut"),
   subscribe(l) {
     listeners.add(l);
     return () => listeners.delete(l);

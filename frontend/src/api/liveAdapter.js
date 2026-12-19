@@ -2,8 +2,7 @@ import { authStore } from "./authStore";
 import { ApiError } from "./model";
 
 // Live adapter. Requests go to same-origin /api/..., which the Vite dev server
-// proxies to Django (see vite.config.js). Wired so far: sign-in and the prospect
-// list and creating a prospect. Everything else still throws "not_connected" and never fakes data.
+// proxies to Django (see vite.config.js). Auth uses HttpOnly JWT cookies plus a CSRF header. Everything else still throws "not_connected" and never fakes data.
 // Never log credentials or tokens from this file.
 
 const notConnected = (what) =>
@@ -16,19 +15,64 @@ const stub = (what) => async () => {
   throw notConnected(what);
 };
 
-async function request(path, { method = "GET", body, auth = true } = {}) {
+const CSRF_URL = "/api/auth/jwt/csrf/";
+const JWT = { login: "/api/auth/jwt/login/", refresh: "/api/auth/jwt/refresh/", logout: "/api/auth/jwt/logout/" };
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+// Reads ONLY the csrftoken cookie (Django's CSRF cookie is meant to be readable).
+// The HttpOnly access/refresh cookies are never touched from JavaScript.
+function readCsrfCookie() {
+  for (const part of document.cookie.split(";")) {
+    const i = part.indexOf("=");
+    if (i !== -1 && part.slice(0, i).trim() === "csrftoken") {
+      try {
+        return decodeURIComponent(part.slice(i + 1).trim());
+      } catch {
+        return "";
+      }
+    }
+  }
+  return "";
+}
+
+const networkError = (cause) =>
+  new ApiError("Couldn't reach the ScoutAI API. Check that the backend is running and try again.", { code: "network", cause });
+
+let csrfInFlight = null;
+async function ensureCsrf() {
+  const existing = readCsrfCookie();
+  if (existing) return existing;
+  csrfInFlight ??= (async () => {
+    let res;
+    try {
+      res = await fetch(CSRF_URL, { method: "GET", headers: { Accept: "application/json" }, credentials: "same-origin" });
+    } catch (cause) {
+      throw networkError(cause);
+    }
+    if (!res.ok) {
+      const err = new ApiError(`Couldn't start a secure session (HTTP ${res.status}).`, { code: "http_error" });
+      err.status = res.status;
+      throw err;
+    }
+    const token = readCsrfCookie();
+    if (!token) throw new ApiError("Couldn't start a secure session. Reload the page and try again.", { code: "http_error" });
+    return token;
+  })().finally(() => {
+    csrfInFlight = null;
+  });
+  return csrfInFlight;
+}
+
+// One network round trip. No auth recovery here.
+async function send(path, { method = "GET", body } = {}) {
   const headers = { Accept: "application/json" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  if (auth) {
-    const token = authStore.getToken();
-    if (!token) throw new ApiError("You're signed out. Sign in again.", { code: "unauthorized" });
-    headers.Authorization = `Token ${token}`;
-  }
+  if (!SAFE_METHODS.has(method)) headers["X-CSRFToken"] = await ensureCsrf();
   let res;
   try {
-    res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    res = await fetch(path, { method, headers, credentials: "same-origin", body: body === undefined ? undefined : JSON.stringify(body) });
   } catch (cause) {
-    throw new ApiError("Couldn't reach the ScoutAI API. Check that the backend is running and try again.", { code: "network", cause });
+    throw networkError(cause);
   }
   let data = null;
   if (res.status !== 204) {
@@ -38,16 +82,47 @@ async function request(path, { method = "GET", body, auth = true } = {}) {
       /* empty or non-JSON body */
     }
   }
-  if (!res.ok) {
-    if (auth && res.status === 401) {
-      authStore.clear(); // token rejected: drop it and return to sign-in
-      throw new ApiError("Your session expired. Sign in again.", { code: "unauthorized" });
+  return { res, data };
+}
+
+function httpError(res, data) {
+  const err = new ApiError(`The API returned an error (HTTP ${res.status}).`, { code: res.status === 400 ? "bad_request" : "http_error" });
+  err.status = res.status;
+  err.detail = typeof data?.detail === "string" ? data.detail : "";
+  return err;
+}
+
+const expired = () => new ApiError("Your session expired. Sign in again.", { code: "unauthorized" });
+
+// A single shared refresh: concurrent 401s wait on the same request.
+let refreshInFlight = null;
+function refreshSession() {
+  refreshInFlight ??= (async () => {
+    const { res, data } = await send(JWT.refresh, { method: "POST" });
+    if (res.ok) return;
+    if (res.status === 401) {
+      authStore.setSignedOut(); // refresh rejected: the session is over
+      throw expired();
     }
-    const err = new ApiError(`The API returned an error (HTTP ${res.status}).`, { code: res.status === 400 ? "bad_request" : "http_error" });
-    err.status = res.status;
-    err.detail = typeof data?.detail === "string" ? data.detail : "";
-    throw err;
+    throw httpError(res, data); // 403/429/5xx: keep the session, surface the error
+  })().finally(() => {
+    refreshInFlight = null;
+  });
+  return refreshInFlight;
+}
+
+// Protected request: on 401, refresh once (shared) and retry once.
+async function request(path, opts = {}) {
+  let { res, data } = await send(path, opts);
+  if (res.status === 401) {
+    await refreshSession();
+    ({ res, data } = await send(path, opts));
+    if (res.status === 401) {
+      authStore.setSignedOut();
+      throw expired();
+    }
   }
+  if (!res.ok) throw httpError(res, data);
   return data;
 }
 
@@ -69,18 +144,31 @@ export const liveAdapter = {
   label: "Live API",
 
   async signIn(username, password) {
+    const { res, data } = await send(JWT.login, { method: "POST", body: { username, password } });
+    if (res.status === 400 || res.status === 401) throw new ApiError("Incorrect username or password.", { code: "bad_credentials" });
+    if (!res.ok) throw httpError(res, data);
+    authStore.setSignedIn();
+  },
+
+  // Page-load check. Resolves with the signed-in/out outcome; network and other errors reject so the UI can offer a retry.
+  async restoreSession() {
     try {
-      const data = await request("/api/auth/token/", { method: "POST", body: { username, password }, auth: false });
-      if (!data?.token) throw new ApiError("Sign-in failed. Unexpected response from the API.");
-      authStore.setToken(data.token);
+      await request("/api/prospects/");
+      authStore.setSignedIn();
     } catch (e) {
-      if (e.code === "bad_request") throw new ApiError("Incorrect username or password.", { code: "bad_credentials" });
+      if (e.code === "unauthorized") {
+        authStore.setSignedOut();
+        return;
+      }
       throw e;
     }
   },
 
-  signOut() {
-    authStore.clear();
+  // Resolves only after the server confirms with 204; otherwise rejects and the session is kept so it can be retried.
+  async signOut() {
+    const { res, data } = await send(JWT.logout, { method: "POST" });
+    if (res.status !== 204) throw res.ok ? new ApiError("Sign-out wasn't confirmed by the server. Try again.", { code: "http_error" }) : httpError(res, data);
+    authStore.setSignedOut();
   },
 
   async listProspects() {

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authStore } from "../api/authStore";
+import { signInForTest } from "./liveSession";
 import { liveAdapter } from "../api/liveAdapter";
 import ScoutPatrol from "../pages/ScoutPatrol";
 import { WorkspaceProvider } from "../state/Workspace";
@@ -44,7 +45,7 @@ const openDialog = async (user, name) => {
 };
 
 describe("delete a saved prospect (live mode)", () => {
-  beforeEach(() => authStore.setToken("tok"));
+  beforeEach(() => signInForTest());
   afterEach(() => {
     authStore.clear();
     vi.unstubAllGlobals();
@@ -101,7 +102,8 @@ describe("delete a saved prospect (live mode)", () => {
     const calls = deleteCalls(fetchMock);
     expect(calls).toHaveLength(1);
     expect(calls[0][0]).toBe("/api/prospects/2/");
-    expect(calls[0][1].headers.Authorization).toBe("Token tok");
+    expect(calls[0][1].headers.Authorization).toBeUndefined();
+    expect(calls[0][1].headers["X-CSRFToken"]).toBe("csrf-test");
     const after = screen.getByRole("list", { name: "Saved prospects" });
     expect(within(after).queryByText("Birch HVAC")).not.toBeInTheDocument();
     // selection fell back to the remaining row, not the deleted one
@@ -153,7 +155,7 @@ describe("delete a saved prospect (live mode)", () => {
 });
 
 describe("liveAdapter.deleteProspect", () => {
-  beforeEach(() => authStore.setToken("tok"));
+  beforeEach(() => signInForTest());
   afterEach(() => {
     authStore.clear();
     vi.unstubAllGlobals();
@@ -169,6 +171,6 @@ describe("liveAdapter.deleteProspect", () => {
   it("a 401 clears the session and rejects", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(401, {})));
     await expect(liveAdapter.deleteProspect(5)).rejects.toMatchObject({ code: "unauthorized" });
-    expect(authStore.getToken()).toBeNull();
+    expect(authStore.getState()).toBe("signedOut");
   });
 });

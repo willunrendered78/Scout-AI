@@ -1,15 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { liveAdapter } from "../api/liveAdapter";
 import { authStore } from "../api/authStore";
+import { signInForTest } from "./liveSession";
 
 describe("liveAdapter.createProspect", () => {
-  beforeEach(() => authStore.setToken("tok"));
+  beforeEach(() => signInForTest());
   afterEach(() => {
     authStore.clear();
     vi.unstubAllGlobals();
   });
 
-  it("POSTs only the allowed fields with the token", async () => {
+  it("POSTs only the allowed fields with the CSRF header", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       status: 201,
@@ -20,7 +21,9 @@ describe("liveAdapter.createProspect", () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("/api/prospects/");
     expect(init.method).toBe("POST");
-    expect(init.headers.Authorization).toBe("Token tok");
+    expect(init.headers.Authorization).toBeUndefined();
+    expect(init.headers["X-CSRFToken"]).toBe("csrf-test");
+    expect(init.credentials).toBe("same-origin");
     expect(JSON.parse(init.body)).toEqual({ business_name: "Acme", city: "Raleigh" });
     expect(p).toMatchObject({ id: 9, name: "Acme" });
   });
