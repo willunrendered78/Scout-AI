@@ -7,7 +7,7 @@ export default defineConfig({
   server: {
     port: 5173,
     // Dev only: forward /api to Django so the browser stays same-origin (no CORS).
-    proxy: { "/api": { target: "http://localhost:8001", changeOrigin: true } },
+    proxy: { "/api": { target: "http://localhost:8001", changeOrigin: false } },
   },
   test: {
     environment: "jsdom",
