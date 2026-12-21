@@ -3,6 +3,7 @@ import os
 from .settings import *
 
 DEBUG = False
+ENABLE_LEGACY_TOKEN_AUTH = False
 SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
 ALLOWED_HOSTS = [
     host.strip()
@@ -14,6 +15,8 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 SECURE_SSL_REDIRECT = True
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+STATIC_URL = "/static/"
 # Scout drafts outreach. It does not send email in this release.
 MAILERS = {
     "default": {

@@ -1,5 +1,6 @@
 import os
 from django.shortcuts import get_object_or_404
+from django.conf import settings
 
 from rest_framework import status
 from rest_framework.response import Response
@@ -16,12 +17,16 @@ from .services import generate_outreach_draft, run_mobile_audit, generate_claude
 from urllib.error import URLError
 from config.authentication import CookieJWTAuthentication
 
+PROSPECT_AUTHENTICATION_CLASSES = [CookieJWTAuthentication]
+if settings.ENABLE_LEGACY_TOKEN_AUTH:
+    PROSPECT_AUTHENTICATION_CLASSES.append(TokenAuthentication)
+
 
 # Create your views here.
 class ProspectList(ListCreateAPIView):
 
         serializer_class = ProspectSerializer
-        authentication_classes = [CookieJWTAuthentication,TokenAuthentication]
+        authentication_classes = PROSPECT_AUTHENTICATION_CLASSES
         permission_classes = [IsAuthenticated]
 
 
@@ -37,7 +42,7 @@ class ProspectDetail(DestroyAPIView):
     Deleting cascades (models.CASCADE) to the prospect's WebSiteFindings and, through them,
     their OutreachDrafts.
     """
-    authentication_classes = [CookieJWTAuthentication,TokenAuthentication]
+    authentication_classes = PROSPECT_AUTHENTICATION_CLASSES
     permission_classes = [IsAuthenticated]
     lookup_url_kwarg = "prospect_id"
 
@@ -46,7 +51,7 @@ class ProspectDetail(DestroyAPIView):
 
 
 class ProspectDraftCreate(APIView):
-    authentication_classes = [CookieJWTAuthentication,TokenAuthentication]
+    authentication_classes = PROSPECT_AUTHENTICATION_CLASSES
     permission_classes = [IsAuthenticated]
 
     def post(self, request, prospect_id):
@@ -85,7 +90,7 @@ class ProspectDraftCreate(APIView):
             status=status.HTTP_201_CREATED,
         )
 class ProspectAuditCreate(APIView):
-    authentication_classes = [CookieJWTAuthentication,TokenAuthentication]
+    authentication_classes = PROSPECT_AUTHENTICATION_CLASSES
     permission_classes = [IsAuthenticated]
 
     def post(self, request, prospect_id):

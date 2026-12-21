@@ -16,6 +16,7 @@ Including another URLconf
 """
 from django.contrib import admin
 from django.urls import path
+from django.conf import settings
 from prospects.views import ProspectList, ProspectDetail, ProspectDraftCreate, ProspectAuditCreate
 from rest_framework.authtoken.views import obtain_auth_token
 from .jwt_views import JWTLogin, JWTLogout, JWTRefresh, jwt_csrf
@@ -26,10 +27,14 @@ urlpatterns = [
     path('api/prospects/', ProspectList.as_view(), name="Prospect-list"),
     path('api/prospects/<int:prospect_id>/', ProspectDetail.as_view(), name="prospect-detail"),
     path('api/prospects/<int:prospect_id>/drafts/', ProspectDraftCreate.as_view(), name="prospect-draft-create"),
-    path('api/auth/token/', obtain_auth_token, name="api-token-auth"),
     path("api/prospects/<int:prospect_id>/audit/", ProspectAuditCreate.as_view(), name="prospect-audit"),
     path("api/auth/jwt/csrf/", jwt_csrf),
     path("api/auth/jwt/login/", JWTLogin.as_view()),
     path("api/auth/jwt/refresh/", JWTRefresh.as_view()),
     path("api/auth/jwt/logout/", JWTLogout.as_view()),
 ]
+
+if settings.ENABLE_LEGACY_TOKEN_AUTH:
+    urlpatterns.append(
+        path("api/auth/token/", obtain_auth_token, name="api-token-auth")
+    )
