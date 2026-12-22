@@ -14,6 +14,21 @@ export const STAGES = [
   { id: "meeting_booked", label: "Meeting booked" },
 ];
 
+// Agency sales pipeline (B2). Mirrors backend prospects.models.ProspectStage, in order.
+export const PIPELINE_STAGES = [
+  ["new", "New Prospect"],
+  ["researched", "Researched"],
+  ["audited", "Audited"],
+  ["outreach_drafted", "Outreach Drafted"],
+  ["contacted", "Contacted"],
+  ["follow_up_required", "Follow-Up Required"],
+  ["discovery_call_scheduled", "Discovery Call Scheduled"],
+  ["proposal_sent", "Proposal Sent"],
+  ["negotiating", "Negotiating"],
+  ["won", "Won"],
+  ["lost", "Lost"],
+];
+
 export const CATEGORIES = [
   { id: "plumbing", label: "Plumbing" },
   { id: "hvac", label: "HVAC" },

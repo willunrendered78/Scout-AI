@@ -19,7 +19,7 @@ from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from organizations.models import Invitation, Membership, Role
+from organizations.models import Invitation, Membership, Role, ServiceAgreement
 
 from .factories import TEST_PASSWORD, add_member, make_agency, make_client, make_user
 
@@ -37,6 +37,12 @@ class IsolationFixture(TestCase):
         add_member(self.viewer, self.agency, Role.VIEWER)
         self.target_member = add_member(make_user("home_target"), self.agency, Role.VIEWER)
         self.client_org = make_client(self.agency, self.owner, name="Home Client HVAC")
+        self.agreement = ServiceAgreement.objects.create(
+            organization=self.client_org, agency=self.agency, monthly_fee_cents=50000,
+            start_date=timezone.localdate(),
+        )
+        self.owner_client_access = Membership.objects.get(user=self.owner, organization=self.client_org)
+        self.staff_membership = Membership.objects.get(user=self.staff, organization=self.agency)
 
         self.api = APIClient()
         self.api.force_authenticate(self.owner)
@@ -75,6 +81,31 @@ class IsolationFixture(TestCase):
             ("client profile", "get", f"/api/orgs/{o}/clients/{c}/profile/", None, Role.ADMIN, 200),
             ("client profile update", "patch", f"/api/orgs/{o}/clients/{c}/profile/",
              {"primary_contact_name": "Synthetic Person"}, Role.ADMIN, 200),
+            # --- B2 ---
+            ("overview", "get", f"/api/orgs/{o}/overview/", None, Role.STAFF, 200),
+            ("pipeline", "get", f"/api/orgs/{o}/pipeline/", None, Role.VIEWER, 200),
+            ("prospect list", "get", f"/api/orgs/{o}/prospects/", None, Role.VIEWER, 200),
+            ("prospect create", "post", f"/api/orgs/{o}/prospects/",
+             {"business_name": "Matrix HVAC", "city": "Raleigh"}, Role.STAFF, 201),
+            ("revenue", "get", f"/api/orgs/{o}/revenue/", None, Role.ADMIN, 200),
+            ("client create", "post", f"/api/orgs/{o}/clients/",
+             {"name": "Matrix Client", "industry": "plumbing"}, Role.ADMIN, 201),
+            ("client detail", "get", f"/api/orgs/{o}/clients/{c}/", None, Role.STAFF, 200),
+            ("client update", "patch", f"/api/orgs/{o}/clients/{c}/", {"internal_notes": "Synthetic"}, Role.ADMIN, 200),
+            ("agreement list", "get", f"/api/orgs/{o}/clients/{c}/agreements/", None, Role.ADMIN, 200),
+            ("agreement create", "post", f"/api/orgs/{o}/clients/{c}/agreements/",
+             {"monthly_fee_cents": 1000, "start_date": "2027-01-01"}, Role.ADMIN, 201),
+            ("agreement end", "post", f"/api/orgs/{o}/clients/{c}/agreements/{self.agreement.pk}/end/", {}, Role.ADMIN, 200),
+            ("access list", "get", f"/api/orgs/{o}/clients/{c}/access/", None, Role.ADMIN, 200),
+            ("access grant", "post", f"/api/orgs/{o}/clients/{c}/access/",
+             {"agency_member": self.staff_membership.pk, "role": "viewer"}, Role.ADMIN, 201),
+            ("client invitation", "post", f"/api/orgs/{o}/clients/{c}/invitations/",
+             {"email": "client-staff@example.test", "role": "staff"}, Role.ADMIN, 201),
+            ("access revoke", "post", f"/api/orgs/{o}/clients/{c}/access/{self.owner_client_access.pk}/revoke/",
+             None, Role.ADMIN, 204),
+            # Must stay last: it ends the managed-service relationship.
+            ("client terminate", "post", f"/api/orgs/{o}/clients/{c}/terminate/",
+             {"confirm_name": "Home Client HVAC", "reason": "Synthetic"}, Role.OWNER, 204),
         ]
 
     def call(self, user, method, path, body=None):
@@ -110,7 +141,7 @@ class TenantIsolationMatrixTests(IsolationFixture):
         members = {Role.VIEWER: self.viewer, Role.STAFF: self.staff, Role.ADMIN: self.admin}
         for role, user in members.items():
             for label, method, path, body, minimum, ok_status in self.endpoints():
-                if ok_status in (201, 204) or method == "patch":
+                if method != "get":
                     continue  # state-changing successes are exercised below
                 with self.subTest(label, role=role):
                     expected = ok_status if role_rank(role) >= role_rank(minimum) else 403
@@ -126,6 +157,18 @@ class TenantIsolationMatrixTests(IsolationFixture):
         self.assertEqual(self.target_member.role, Role.VIEWER)
         self.assertTrue(self.target_member.is_active)
         self.assertEqual(Invitation.objects.filter(organization=self.agency).count(), 1)
+
+    def test_writes_above_a_role_are_refused(self):
+        from organizations.models import role_rank
+
+        for role, user in ((Role.STAFF, self.staff), (Role.ADMIN, self.admin)):
+            for label, method, path, body, minimum, _ in self.endpoints():
+                if method == "get" or role_rank(role) >= role_rank(minimum):
+                    continue
+                with self.subTest(label, role=role):
+                    self.assertEqual(self.call(user, method, path, body).status_code, 403)
+        self.client_org.refresh_from_db()
+        self.assertTrue(self.client_org.managed_service_active)
 
     def test_owner_can_use_every_endpoint(self):
         # Order matters: revokes come last in the list so earlier calls still have targets.

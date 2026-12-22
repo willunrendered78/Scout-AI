@@ -139,6 +139,14 @@ const toProspect = (p) => ({
   position: null,
 });
 
+const orgPath = (orgId, rest = "") => `/api/orgs/${encodeURIComponent(orgId)}/${rest}`;
+// Lists are plain arrays by default; accept the opt-in paginated envelope too.
+function rowsOf(data) {
+  const rows = Array.isArray(data) ? data : data?.results;
+  if (!Array.isArray(rows)) throw new ApiError("The API returned a list in an unexpected shape.", { code: "bad_response" });
+  return rows;
+}
+
 export const liveAdapter = {
   mode: "live",
   label: "Live API",
@@ -255,6 +263,41 @@ export const liveAdapter = {
       throw e;
     }
   },
+
+  // ---- B2 / F0: organizations ------------------------------------------------
+  // These return the API's own snake_case shapes (see docs/api-reference.md); the demo
+  // adapter returns the same shapes. Errors carry .status so screens can show a
+  // permission-denied state for 403 and a not-found state for 404.
+
+  getMe: () => request("/api/me/"),
+  getOrganization: (orgId) => request(orgPath(orgId)),
+  listMembers: async (orgId) => rowsOf(await request(orgPath(orgId, "members/"))),
+
+  getOverview: (orgId) => request(orgPath(orgId, "overview/")),
+  getPipeline: (orgId) => request(orgPath(orgId, "pipeline/")),
+  async listOrgProspects(orgId, filters = {}) {
+    const query = new URLSearchParams(Object.entries(filters).filter(([, v]) => v)).toString();
+    return rowsOf(await request(orgPath(orgId, `prospects/${query ? `?${query}` : ""}`)));
+  },
+  getOrgProspect: (orgId, id) => request(orgPath(orgId, `prospects/${encodeURIComponent(id)}/`)),
+  createOrgProspect: (orgId, body) => request(orgPath(orgId, "prospects/"), { method: "POST", body }),
+  updateOrgProspect: (orgId, id, body) => request(orgPath(orgId, `prospects/${encodeURIComponent(id)}/`), { method: "PATCH", body }),
+  changeProspectStage: (orgId, id, stage, note = "") =>
+    request(orgPath(orgId, `prospects/${encodeURIComponent(id)}/stage/`), { method: "POST", body: { stage, note } }),
+  listProspectActivities: (orgId, id) => request(orgPath(orgId, `prospects/${encodeURIComponent(id)}/activities/`)),
+  addProspectNote: (orgId, id, note) =>
+    request(orgPath(orgId, `prospects/${encodeURIComponent(id)}/activities/`), { method: "POST", body: { note } }),
+  convertProspect: (orgId, id, body) =>
+    request(orgPath(orgId, `prospects/${encodeURIComponent(id)}/convert/`), { method: "POST", body }),
+
+  listClients: async (orgId, filters = {}) => {
+    const query = new URLSearchParams(Object.entries(filters).filter(([, v]) => v)).toString();
+    return rowsOf(await request(orgPath(orgId, `clients/${query ? `?${query}` : ""}`)));
+  },
+  getClient: (orgId, clientId) => request(orgPath(orgId, `clients/${encodeURIComponent(clientId)}/`)),
+  updateClient: (orgId, clientId, body) =>
+    request(orgPath(orgId, `clients/${encodeURIComponent(clientId)}/`), { method: "PATCH", body }),
+  getManagedService: (orgId) => request(orgPath(orgId, "managed-service/")),
 
   updateProspect: stub("update a prospect's stage, notes or website"),
   runAudit: stub("run a mobile audit"),

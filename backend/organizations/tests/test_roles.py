@@ -6,7 +6,7 @@ from core.models import AuditLog
 from django.utils import timezone
 
 from organizations import services
-from organizations.models import Membership, Role
+from organizations.models import Membership, Role, ServiceAgreement
 from organizations.tenancy import get_active_membership
 
 from .factories import add_member, make_agency, make_client, make_user
@@ -58,11 +58,16 @@ class RoleEscalationTests(TestCase):
         self.owner_m.refresh_from_db()
         self.assertEqual((self.owner_m.role, self.owner_m.is_active), (Role.OWNER, True))
 
-    def test_admin_can_manage_lower_roles_within_their_rank(self):
-        self.assertEqual(self.patch_role(self.admin, self.staff_m, "admin").status_code, 200)
-        self.assert_role(self.staff_m, Role.ADMIN)
+    def test_admin_can_manage_staff_and_viewers_only(self):
+        # Owner decision (2026-12-21): admins manage staff/viewers; promoting to admin is owner-only.
         self.assertEqual(self.patch_role(self.admin, self.staff_m, "viewer").status_code, 200)
         self.assert_role(self.staff_m, Role.VIEWER)
+        self.assertEqual(self.patch_role(self.admin, self.staff_m, "staff").status_code, 200)
+        self.assert_role(self.staff_m, Role.STAFF)
+        self.assertEqual(self.patch_role(self.admin, self.staff_m, "admin").status_code, 403)
+        self.assert_role(self.staff_m, Role.STAFF)
+        self.assertEqual(self.patch_role(self.owner, self.staff_m, "admin").status_code, 200)
+        self.assert_role(self.staff_m, Role.ADMIN)
 
     def test_owner_can_promote_to_owner_and_cannot_revoke_self(self):
         self.assertEqual(self.patch_role(self.owner, self.admin_m, "owner").status_code, 200)
@@ -127,9 +132,13 @@ class ClientProfileConfidentialityTests(TestCase):
         add_member(self.agency_staff, self.agency, Role.STAFF)
         self.client_org = make_client(self.agency, self.agency_owner, industry="plumbing")
         profile = self.client_org.client_profile
-        profile.monthly_fee_cents = 49900
         profile.internal_notes = "Synthetic internal note"
         profile.save()
+        # Fees live in service agreements (B2); the profile reports the current fee.
+        ServiceAgreement.objects.create(
+            organization=self.client_org, agency=self.agency, monthly_fee_cents=49900,
+            start_date=timezone.localdate(),
+        )
 
         self.client_owner = make_user("cp_client_owner")
         add_member(self.client_owner, self.client_org, Role.OWNER)
@@ -150,13 +159,15 @@ class ClientProfileConfidentialityTests(TestCase):
             with self.subTest(user=user.username):
                 response = self.get(user, self.profile_path(self.agency.pk))
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.json()["monthly_fee_cents"], 49900)
+                self.assertEqual(response.json()["current_monthly_fee_cents"], 49900)
+                self.assertEqual(response.json()["internal_notes"], "Synthetic internal note")
 
     def test_agency_staff_sees_client_list_without_commercial_fields(self):
         self.assertEqual(self.get(self.agency_staff, self.profile_path(self.agency.pk)).status_code, 403)
         clients = self.get(self.agency_staff, f"/api/orgs/{self.agency.pk}/clients/").json()
         self.assertEqual([c["id"] for c in clients], [self.client_org.pk])
-        for forbidden in ("monthly_fee_cents", "internal_notes", "setup_fee_cents", "onboarding_checklist"):
+        for forbidden in ("monthly_fee_cents", "current_monthly_fee_cents", "internal_notes",
+                          "setup_fee_cents", "onboarding_checklist", "profile", "agreements"):
             self.assertNotIn(forbidden, clients[0])
 
     def test_client_owner_cannot_reach_profile_by_any_path(self):
@@ -168,7 +179,7 @@ class ClientProfileConfidentialityTests(TestCase):
             with self.subTest(path):
                 self.assertEqual(self.get(self.client_owner, path).status_code, 404)
         detail = self.get(self.client_owner, f"/api/orgs/{self.client_org.pk}/").json()
-        for forbidden in ("monthly_fee_cents", "internal_notes", "client_profile"):
+        for forbidden in ("monthly_fee_cents", "current_monthly_fee_cents", "internal_notes", "client_profile"):
             self.assertNotIn(forbidden, detail)
 
     def test_other_agency_cannot_read_profile(self):
@@ -179,19 +190,31 @@ class ClientProfileConfidentialityTests(TestCase):
         client = APIClient()
         client.force_authenticate(self.agency_admin)
         response = client.patch(
-            self.profile_path(self.agency.pk), {"monthly_fee_cents": 59900, "internal_notes": "Synthetic"}, format="json"
+            self.profile_path(self.agency.pk),
+            {"primary_contact_phone": "555-0100", "internal_notes": "Synthetic"}, format="json",
         )
         self.assertEqual(response.status_code, 200)
         entry = AuditLog.objects.get(action="client_profile.updated")
-        self.assertEqual(entry.metadata["fields"], ["internal_notes", "monthly_fee_cents"])
-        self.assertNotIn("59900", str(entry.metadata))
+        self.assertEqual(entry.metadata["fields"], ["internal_notes", "primary_contact_phone"])
+        self.assertNotIn("555-0100", str(entry.metadata))
         self.assertNotIn("Synthetic", str(entry.metadata))
 
     def test_negative_fees_are_rejected(self):
         client = APIClient()
         client.force_authenticate(self.agency_owner)
-        response = client.patch(self.profile_path(self.agency.pk), {"monthly_fee_cents": -1}, format="json")
+        response = client.post(
+            f"/api/orgs/{self.agency.pk}/clients/{self.client_org.pk}/agreements/",
+            {"monthly_fee_cents": -1, "start_date": "2027-01-01"}, format="json",
+        )
         self.assertEqual(response.status_code, 400)
+        self.assertEqual(ServiceAgreement.objects.filter(monthly_fee_cents__lt=0).count(), 0)
+
+    def test_fee_is_read_only_on_the_profile(self):
+        client = APIClient()
+        client.force_authenticate(self.agency_owner)
+        response = client.patch(self.profile_path(self.agency.pk), {"current_monthly_fee_cents": 1}, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["current_monthly_fee_cents"], 49900)
 
 
 class OrganizationUpdateTests(TestCase):

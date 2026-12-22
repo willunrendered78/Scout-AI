@@ -1,6 +1,7 @@
 import { ApiError, CATEGORIES, STAGES, isHttpUrl } from "./model";
 import { buildSampleAudit } from "./sampleAudit";
 import { composeDemoDraft } from "./draftTemplate";
+import { demoOrgMethods, resetDemoOrgs } from "./demoOrgs";
 
 // Demo adapter: fictional prospects, sample audits, template drafts.
 // State persists in localStorage so a refresh keeps your edits; "Reset demo
@@ -94,6 +95,7 @@ const findProspect = (id) => {
 export function resetDemoData() {
   state = seed();
   persist();
+  resetDemoOrgs();
 }
 // For tests: reload state from storage / re-seed.
 export function reloadDemoState() {
@@ -105,6 +107,8 @@ export function reloadDemoState() {
 export const demoAdapter = {
   mode: "demo",
   label: "Demo mode",
+  // Organization screens (agency + client workspaces) — fictional, in memory.
+  ...demoOrgMethods,
 
   async listProspects() {
     await wait();

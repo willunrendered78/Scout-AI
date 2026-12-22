@@ -102,3 +102,16 @@ class SettingsTests(TestCase):
         from prospects.views import ProspectList
         names = [type(t).__name__ for t in ProspectList().get_throttles()]
         self.assertEqual(names, ["AnonRateThrottle", "UserRateThrottle"])
+
+
+class DeploymentCheckTests(TestCase):
+    def test_missing_proxy_count_is_reported_as_a_deploy_warning(self):
+        from django.test import override_settings
+
+        from core.checks import trusted_proxy_count_configured
+
+        rf = dict(settings.REST_FRAMEWORK, NUM_PROXIES=None)
+        with override_settings(REST_FRAMEWORK=rf):
+            self.assertEqual([w.id for w in trusted_proxy_count_configured(None)], ["scoutai.W001"])
+        with override_settings(REST_FRAMEWORK=dict(rf, NUM_PROXIES=1)):
+            self.assertEqual(trusted_proxy_count_configured(None), [])

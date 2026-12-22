@@ -11,6 +11,22 @@ import ScoutPatrol from "./pages/ScoutPatrol";
 import SuriOutreach from "./pages/SuriOutreach";
 import { EmptyState, ErrorState, Spinner, buttonClass } from "./components/ui";
 import { Link } from "react-router-dom";
+import { AgencyToolGuard, HomeRedirect, OrgGate } from "./components/OrgAccess";
+import { OrganizationProvider } from "./state/Organization";
+import AgencyOverview from "./pages/agency/AgencyOverview";
+import AgencyProspects from "./pages/agency/AgencyProspects";
+import AgencyProspectDetail from "./pages/agency/AgencyProspectDetail";
+import AgencyPipeline from "./pages/agency/AgencyPipeline";
+import AgencyClients from "./pages/agency/AgencyClients";
+import AgencyClientDetail from "./pages/agency/AgencyClientDetail";
+import ClientHome from "./pages/client/ClientHome";
+
+const agency = (element, minRole = "viewer") => (
+  <OrgGate kind="agency" minRole={minRole}>
+    {element}
+  </OrgGate>
+);
+const tool = (element) => <AgencyToolGuard>{element}</AgencyToolGuard>;
 
 function ChooseProspect({ what }) {
   const live = !isDemo;
@@ -76,16 +92,28 @@ export default function App() {
   if (!isDemo && session === "checking") return <CheckingSession error={checkError} onRetry={check} />;
   if (!isDemo && session === "signedOut") return <SignIn />;
   return (
-    <Routes>
-      <Route element={<Shell />}>
-        <Route index element={<Navigate to="/patrol" replace />} />
-        <Route path="/patrol" element={<ScoutPatrol />} />
-        <Route path="/audit" element={<ChooseProspect what="Prospect Audit" />} />
-        <Route path="/audit/:id" element={<ProspectAudit />} />
-        <Route path="/outreach" element={<ChooseProspect what="Suri Outreach" />} />
-        <Route path="/outreach/:id" element={isDemo ? <SuriOutreach /> : <LiveProspectAudit view="outreach" />} />
-        <Route path="*" element={<Navigate to="/patrol" replace />} />
-      </Route>
-    </Routes>
+    <OrganizationProvider>
+      <Routes>
+        <Route element={<Shell />}>
+          <Route index element={<HomeRedirect />} />
+          {/* Agency workspace (F0) */}
+          <Route path="/agency" element={agency(<AgencyOverview />, "staff")} />
+          <Route path="/agency/prospects" element={agency(<AgencyProspects />)} />
+          <Route path="/agency/prospects/:id" element={agency(<AgencyProspectDetail />)} />
+          <Route path="/agency/pipeline" element={agency(<AgencyPipeline />)} />
+          <Route path="/agency/clients" element={agency(<AgencyClients />, "staff")} />
+          <Route path="/agency/clients/:clientId" element={agency(<AgencyClientDetail />, "staff")} />
+          {/* Client workspace foundation (F0) */}
+          <Route path="/client" element={<OrgGate kind="client"><ClientHome /></OrgGate>} />
+          {/* Original Scout tools: unchanged, legacy owner-scoped API */}
+          <Route path="/patrol" element={tool(<ScoutPatrol />)} />
+          <Route path="/audit" element={tool(<ChooseProspect what="Prospect Audit" />)} />
+          <Route path="/audit/:id" element={tool(<ProspectAudit />)} />
+          <Route path="/outreach" element={tool(<ChooseProspect what="Suri Outreach" />)} />
+          <Route path="/outreach/:id" element={tool(isDemo ? <SuriOutreach /> : <LiveProspectAudit view="outreach" />)} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Routes>
+    </OrganizationProvider>
   );
 }

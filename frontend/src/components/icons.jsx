@@ -31,3 +31,10 @@ export function LogoMark({ size = 40 }) {
     </svg>
   );
 }
+
+// F0 agency/client workspace icons
+export const IconHome = make(<><path d="m4 11 8-7 8 7" /><path d="M6 9.5V20h12V9.5" /></>);
+export const IconProspects = make(<><circle cx="9" cy="8" r="3.2" /><path d="M3.5 19a5.5 5.5 0 0 1 11 0M16 5.5a3 3 0 0 1 0 5.6M17.5 14.5A5.5 5.5 0 0 1 20.5 19" /></>);
+export const IconPipeline = make(<><rect x="3.5" y="4" width="4.5" height="16" rx="1.2" /><rect x="9.75" y="4" width="4.5" height="11" rx="1.2" /><rect x="16" y="4" width="4.5" height="7" rx="1.2" /></>);
+export const IconClients = make(<><rect x="4" y="7" width="16" height="13" rx="2" /><path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7M4 12.5h16" /></>);
+export const IconLock = make(<><rect x="5" y="10.5" width="14" height="10" rx="2" /><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" /></>);

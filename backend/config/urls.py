@@ -35,6 +35,7 @@ urlpatterns = [
     path("api/auth/jwt/logout/", JWTLogout.as_view()),
     path("api/health/", HealthCheck.as_view(), name="health"),
     path("api/", include("organizations.urls")),
+    path("api/", include("prospects.urls")),
 ]
 
 if settings.ENABLE_LEGACY_TOKEN_AUTH:

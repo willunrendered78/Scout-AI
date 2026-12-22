@@ -68,11 +68,16 @@ class InvitationTests(TestCase):
                 self.assertEqual(response.status_code, 403)
         self.assertFalse(Invitation.objects.exists())
 
-    def test_cannot_invite_above_own_role(self):
-        response = self.as_user(self.admin).post(self.list_url, {"email": "boss@example.test", "role": "owner"}, format="json")
-        self.assertEqual(response.status_code, 403)
+    def test_admins_invite_only_staff_and_viewers(self):
+        # Owner decision (2026-12-21): only owners grant admin or owner.
+        for role in ("owner", "admin"):
+            with self.subTest(role=role):
+                response = self.as_user(self.admin).post(self.list_url, {"email": f"{role}@example.test", "role": role}, format="json")
+                self.assertEqual(response.status_code, 403)
         self.assertFalse(Invitation.objects.exists())
-        self.invite(email="peer@example.test", role="admin", by=self.admin)
+        self.invite(email="staff@example.test", role="staff", by=self.admin)
+        self.invite(email="viewer@example.test", role="viewer", by=self.admin)
+        self.invite(email="peer@example.test", role="admin", by=self.owner)
 
     def test_reinvite_cannot_cancel_a_higher_role_invitation(self):
         owner_invite = self.invite(email="vip@example.test", role="owner")
@@ -138,7 +143,7 @@ class InvitationTests(TestCase):
         self.assertEqual(self.accept("", **NEW_ACCOUNT).status_code, 400)
 
     def test_invitation_dies_when_inviter_loses_authority(self):
-        data = self.invite(role="admin", by=self.admin)
+        data = self.invite(role="staff", by=self.admin)
         admin_membership = Membership.objects.get(user=self.admin, organization=self.agency)
         admin_membership.role = Role.STAFF
         admin_membership.save()

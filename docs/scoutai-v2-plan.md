@@ -1,6 +1,6 @@
 # ScoutAI V2 — Approved Implementation Plan
 
-Status: **approved 2026-12-21**, with the owner's decisions and modifications applied below.
+Status: **approved 2026-12-21**; B0, B1 (committed) and B2 + F0 (2026-12-22, awaiting review) complete.
 Branch: `feature/scoutai-commercial-platform` (started from `ba3f213`). The original
 capstone lives on `capstone-deploy` and must not be modified.
 
@@ -64,8 +64,8 @@ Two dashboards:
 | App | Responsibility | Milestone |
 |---|---|---|
 | `core` | Timestamps base model, audit log, optional pagination, health check | B0/B1 ✅ |
-| `organizations` | Organization, Membership, Invitation, ClientProfile, tenancy classes | B1 ✅ |
-| `prospects` | Agency-only prospecting (existing; extended in B2) | existing |
+| `organizations` | Organization, Membership (direct/managed-service), Invitation, ClientProfile, ServiceAgreement, tenancy, client management, MRR | B1 ✅ B2 ✅ |
+| `prospects` | Agency prospecting: org-scoped, owner-private, 11-stage pipeline, activity, convert-to-client | B2 ✅ |
 | `crm` | Contacts, leads, opportunities, appointments, notes, recovery tasks, analytics queries | B3–B4 |
 | `communications` | Conversations, messages, templates, consent/opt-out | B3+ |
 | `intelligence` | LLM provider interface, Suri conversations, AI usage log | B5 |
@@ -102,9 +102,10 @@ Two dashboards:
   health endpoint, logging, opt-in pagination, hermetic test runner, CI checks.
 - **B1 Organizations & tenancy** ✅ — models, constraints, roles, scoped base classes, `/api/me/`,
   members, invitations, agency client list + ClientProfile, audit log, isolation test matrix.
-- **B2 Prospects ↔ organizations** — add `organization` to prospects (data migration creating a
-  personal agency per existing owner so isolation is unchanged), prospect detail/PATCH, stage,
-  activity log, convert-prospect-to-client, agency client creation API.
+- **B2 Prospects ↔ organizations** ✅ — organization link (reversible, never-guessing data
+  migration), prospect detail/edit, 11-stage pipeline, activity history, atomic convert-to-client,
+  client management, service agreements, projected MRR, managed-service access model, concurrency
+  tests.
 - **B3 Client CRM** — contacts, leads, opportunities (`kind`: estimate/consultation/retainer),
   appointments, notes, CSV import.
 - **B4 Recovery & analytics** — deterministic recovery rules, revenue categories (above),
@@ -116,8 +117,9 @@ Two dashboards:
   Postgres row-level security.
 
 ### Frontend
-- **F0** split live adapter into domain modules; `OrganizationProvider` from `/api/me/`; role routing.
-- **F1** agency shell (`/agency/*`): existing Patrol/Audit/Outreach + Clients + Analytics.
+- **F0** ✅ `OrganizationProvider` from `/api/me/`, switcher, role-aware nav, permission states,
+  agency Overview/Prospects/Pipeline/Clients/Client detail, client home foundation.
+- **F1** agency polish: client creation UI, agreements/access management UI, analytics.
 - **F2** client shell (`/app/:orgId/*`): home KPIs, leads, contacts, pipeline, appointments,
   estimates, timeline, recovery queue, settings.
 - **F3** Suri drawer. **F4** charts, polish, consolidate duplicate demo/live pages.
@@ -142,3 +144,12 @@ workflows, row-level security, MFA.
 No branch switching, pushing, deploying, production database access, AWS/infrastructure changes,
 paid resources, external communications, `docker compose down -v`, or deletion of volumes/existing
 functionality — unless the owner explicitly authorizes it for a specific task.
+
+## 8. Owner decisions (2026-12-22, B2 authorization)
+
+1. Managed-service access model — distinct platform / agency / client-owner authority; explicit
+   per-client agency access; client admins can't remove it through ordinary member management;
+   separate audited termination; no hidden access. (ADR-017)
+2. Member emails only for users with administrative need. (ADR-019)
+3. Only owners modify admins; admins manage staff/viewers; no escalation; last owner protected. (ADR-018)
+4. Concurrency tests added; reverse-proxy configuration documented as a production blocker. (ADR-025)

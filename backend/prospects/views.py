@@ -3,21 +3,42 @@ from django.shortcuts import get_object_or_404
 from django.conf import settings
 
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.generics import DestroyAPIView, ListCreateAPIView
 from rest_framework.permissions import IsAuthenticated
 
-from .models import Prospect, OutreachDraft, WebSiteFinding
+from .models import ActivityKind, Prospect, OutreachDraft, WebSiteFinding
 from .serializers import ProspectSerializer, DraftRequestSerializer
 
-from .services import generate_outreach_draft, run_mobile_audit, generate_claude_outreach_draft
+from .services import (
+    advance_stage_after,
+    generate_claude_outreach_draft,
+    generate_outreach_draft,
+    record_activity,
+    run_mobile_audit,
+)
+from organizations.models import AccessType, Membership, OrganizationKind
+from organizations.services import ProspectAgencyError
 
 from urllib.error import URLError
 from config.authentication import api_authentication_classes
 from core.pagination import OptionalPageNumberPagination
 
 PROSPECT_AUTHENTICATION_CLASSES = api_authentication_classes()
+
+
+def legacy_prospects(user):
+    """The original endpoints' scope: prospects the user owns (unchanged), limited to
+    agencies where the user is still an active direct member (B2). Revoking someone's
+    agency membership therefore also removes their prospects from these endpoints."""
+    agency_ids = (
+        Membership.objects.active()
+        .filter(user=user, access_type=AccessType.DIRECT, organization__kind=OrganizationKind.AGENCY)
+        .values("organization_id")
+    )
+    return Prospect.objects.filter(owner=user, organization_id__in=agency_ids)
 
 
 # Create your views here.
@@ -32,10 +53,16 @@ class ProspectList(ListCreateAPIView):
 
 
         def get_queryset(self):
-            return Prospect.objects.filter(owner=self.request.user).order_by("pk")
+            return legacy_prospects(self.request.user).order_by("pk")
 
         def perform_create(self, serializer):
-            serializer.save(owner=self.request.user)
+            # The agency is resolved by Prospect.save() with the migration's rule; if the
+            # user belongs to several agencies we refuse instead of guessing.
+            try:
+                prospect = serializer.save(owner=self.request.user)
+            except ProspectAgencyError as exc:
+                raise ValidationError({"detail": str(exc)})
+            record_activity(prospect=prospect, kind=ActivityKind.CREATED, actor=self.request.user)
 
 class ProspectDetail(DestroyAPIView):
     """DELETE /api/prospects/<id>/. Owner only; another user's prospect is a 404.
@@ -48,7 +75,16 @@ class ProspectDetail(DestroyAPIView):
     lookup_url_kwarg = "prospect_id"
 
     def get_queryset(self):
-        return Prospect.objects.filter(owner=self.request.user)
+        return legacy_prospects(self.request.user)
+
+    def destroy(self, request, *args, **kwargs):
+        if self.get_object().converted_client_id is not None:
+            # Preserve the original prospect (and its research) for converted clients.
+            return Response(
+                {"detail": "This prospect became a client and is kept for the record."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        return super().destroy(request, *args, **kwargs)
 
 
 class ProspectDraftCreate(APIView):
@@ -59,7 +95,7 @@ class ProspectDraftCreate(APIView):
         serializer = DraftRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        prospect = get_object_or_404(Prospect, pk=prospect_id, owner=request.user)
+        prospect = get_object_or_404(legacy_prospects(request.user), pk=prospect_id)
         finding = get_object_or_404(
             WebSiteFinding,
             pk=serializer.validated_data["finding_id"],
@@ -84,6 +120,9 @@ class ProspectDraftCreate(APIView):
         draft = OutreachDraft.objects.create(
             finding=finding, subject=content["subject"], body=content["body"]
         )
+        record_activity(prospect=prospect, kind=ActivityKind.DRAFT, actor=request.user,
+                        metadata={"draft_id": draft.pk, "provider": provider, "fallback": fallback})
+        advance_stage_after(prospect=prospect, event="draft", actor=request.user)
         return Response(
             {"id": draft.pk, "finding_id": draft.finding_id,
              "subject": draft.subject, "body": draft.body,
@@ -95,11 +134,7 @@ class ProspectAuditCreate(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, prospect_id):
-        prospect = get_object_or_404(
-            Prospect,
-            pk=prospect_id,
-            owner=request.user,
-        )
+        prospect = get_object_or_404(legacy_prospects(request.user), pk=prospect_id)
 
         if not prospect.website_url:
             return Response(
@@ -128,13 +163,16 @@ class ProspectAuditCreate(APIView):
             source_url=prospect.website_url,
             observation=observation,
         )
+        record_activity(prospect=prospect, kind=ActivityKind.AUDIT, actor=request.user,
+                        metadata={"finding_id": finding.pk, "performance_score": result.get("performance_score")})
+        advance_stage_after(prospect=prospect, event="audit", actor=request.user)
         return Response(
             {**result, "finding_id": finding.pk, "observation": finding.observation},
             status=status.HTTP_201_CREATED,
         )
 
     def get(self, request, prospect_id):
-        prospect = get_object_or_404(Prospect, pk=prospect_id, owner=request.user)
+        prospect = get_object_or_404(legacy_prospects(request.user), pk=prospect_id)
         finding = WebSiteFinding.objects.filter(prospect=prospect).order_by(
             "-checked_at", "-pk"
         ).first()

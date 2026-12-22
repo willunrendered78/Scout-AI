@@ -1,6 +1,6 @@
 # ScoutAI Architecture
 
-_Last updated: 2026-12-21 (after B0 + B1)._
+_Last updated: 2026-12-22 (after B2 + F0)._
 
 ## System overview
 
@@ -11,9 +11,11 @@ Browser ── React 19 + Vite + Tailwind (frontend/)
    ▼  same-origin /api  (Vite dev proxy → localhost:8001; reverse proxy in production)
 Django 6.1 + DRF 3.18 (backend/)  — modular monolith
    ├─ config/         settings, cookie-JWT auth, JWT views, URL root, hermetic test runner
-   ├─ core/           TimeStampedModel, AuditLog, OptionalPageNumberPagination, /api/health/
-   ├─ organizations/  Organization, Membership, Invitation, ClientProfile, tenancy classes
-   └─ prospects/      agency prospecting: prospects, website audits, outreach drafts
+   ├─ core/           TimeStampedModel, AuditLog, pagination, /api/health/, deploy checks
+   ├─ organizations/  Organization, Membership (direct | managed_service), Invitation,
+   │                  ClientProfile, ServiceAgreement, tenancy classes, client management, MRR
+   └─ prospects/      agency prospecting: prospects (org-scoped, owner-private), pipeline
+                      stages, activity history, convert-to-client, audits, outreach drafts
    │
    ├─ Postgres 18  (Compose service "db")
    └─ Redis 8      (Compose service "redis": cache + throttle counters)
@@ -51,7 +53,17 @@ External (browser): Google Maps JS + Places
 - Agency staff reach client data only through **explicit memberships** in the client org.
   Agency-internal client data (`ClientProfile`) is addressed through the agency
   (`/api/orgs/<agency_id>/clients/<client_id>/profile/`) and requires agency owner/admin.
-- Prospects remain per-user (`Prospect.owner`) until B2 adds an organization link.
+- **Managed-service access (B2):** agency employees reach a client only through an explicit
+  `access_type=managed_service` membership granted by an agency owner/admin. It never carries the
+  `owner` role, can't be changed through the client's member endpoints, and stops granting access
+  when the person leaves the agency or the relationship is terminated (enforced inside
+  `Membership.objects.active()`, so every check in the system inherits it).
+- **Authority layers:** platform administration (Django superusers in the admin site — no API
+  shortcut), agency administration (agency owners/admins), client ownership (client direct owners).
+- **Prospects** belong to an agency organization and are private to their owner
+  (`Prospect.objects.visible_to(membership)` — the single place to add shared visibility later).
+- **Money:** agreed fees live only in `ServiceAgreement`; projected MRR is computed in Django
+  (`organizations.services.calculate_mrr`). Collected revenue is not tracked yet and never inferred.
 
 ## Layers inside an app
 
@@ -86,7 +98,34 @@ Production (`settings_production.py`) additionally requires `DJANGO_SECRET_KEY`,
 - Tests use the in-process cache and a fast password hasher (test-only).
 - `organizations/tests/test_isolation.py` is the tenant isolation matrix: every org-scoped
   endpoint is listed once and checked against every isolation scenario.
+- `organizations/tests/test_concurrency.py`: real parallel transactions (`TransactionTestCase` + threads)
+  for last-owner protection, simultaneous invitation acceptance and concurrent invitations.
+- `prospects/test_migrations.py`: data migrations run against historical schemas with synthetic rows.
 - CI: `manage.py check`, `makemigrations --check`, Django tests, Vitest, Vite build.
+- Deploy check `scoutai.W001` (`manage.py check --deploy`) until `DJANGO_NUM_PROXIES` is set.
+
+## Frontend architecture (F0)
+
+```
+main.jsx → BrowserRouter → WorkspaceProvider → App
+App: session gate (live) → OrganizationProvider → Routes inside Shell
+  OrganizationProvider  GET /api/me/ → memberships, current org (remembered per user id)
+  Shell                 role-aware nav, OrgSwitcher, <Outlet key={orgKey}/> (remount on switch)
+  OrgGate               waits for /api/me/, checks org kind + minimum role → PermissionDenied
+  AgencyToolGuard       original Scout tools; hidden only when a client org is selected
+  pages/agency/*        Overview, Prospects, Prospect detail, Sales Pipeline, Clients, Client detail
+  pages/client/*        Client home (foundation)
+api/index.js            one switch: demoAdapter (fictional, in memory) | liveAdapter (Django)
+```
+
+- New screens use the API's snake_case shapes directly; `demoOrgs.js` returns the same shapes and
+  computes its figures from its own fictional data.
+- **Switching organizations** remounts every page (`orgKey`), so no component state or fetched
+  data from the previous organization survives; the selected prospect is cleared. Only the chosen
+  organization *id* is stored (localStorage key `scoutai.currentOrg.<userId>`).
+- The original Scout Patrol/Audit/Outreach screens keep using the legacy endpoints and render even
+  if `/api/me/` fails.
+- The UI hides what a role can't use, but the server enforces everything again.
 
 ## Planned components (not built yet)
 

@@ -93,3 +93,72 @@ estimated value is never automatically labelled "recovered".
 DRF identifies anonymous clients by IP. Without `NUM_PROXIES`, it trusts the full
 `X-Forwarded-For` header, which clients can forge. `DJANGO_NUM_PROXIES` is now configurable;
 unset keeps today's behaviour. Recommended production value: `1` once the reverse proxy is confirmed.
+
+## ADR-017 Managed-service access model (2026-12-22, owner decision)
+Agency employees access a client only through an explicit `Membership(access_type=managed_service)`
+granted per client by an agency owner/admin (admin-level client access: agency owners only). Such
+memberships can never be `owner` (database constraint), are visible to client members
+(`/managed-service/`), and cannot be changed or revoked through the client's ordinary member
+endpoints. `Membership.objects.active()` only honours them while the client's managed service is
+active and the user remains an active direct member of the managing agency — leaving the agency
+removes all client access on the next request. Ending the relationship uses a separate audited
+termination process (client direct owner, or agency owner) requiring the exact organization name.
+Clients created by an agency start with no owner; an **agency owner** invites the client's owner
+through `/clients/<id>/invitations/`, which yields a *direct* owner. Agency members can never become
+direct client members this way (refused at creation and at acceptance). Removing someone from the
+agency **revokes** (not just hides) their managed-service memberships, so re-adding them later
+restores nothing. Granting or changing admin-level client access is agency-owner-only, including for
+oneself. Terminated clients can't be reactivated or given agreements and never count in MRR.
+Platform administrators (Django superusers) have no API path into client data.
+(Hardened after the second independent review, 2026-12-22.)
+
+## ADR-018 Owners manage admins; admins manage staff and viewers (2026-12-22, owner decision)
+Admins may assign, invite, change and revoke only `staff`/`viewer`. Only owners can grant or remove
+`admin`/`owner`. Nobody changes their own role; the last active owner is protected (with
+organization-row locking — concurrency tests prove it). Three B1 tests were updated to the stricter
+rule (admins previously could act on peer admins).
+
+## ADR-019 Member contact details on a need-to-know basis (2026-12-22, owner decision)
+Member lists show display name, role and access type to everyone; usernames and email addresses only
+to the organization's owners/admins.
+
+## ADR-020 Service agreements are the source of fees; MRR is projected (2026-12-22)
+`ClientProfile.monthly_fee_cents/setup_fee_cents` moved into `ServiceAgreement` rows (data migration,
+reversible) so fee history is kept and there is one source of truth. Projected MRR counts active,
+started, not-ended agreements of onboarding/active clients still managed by the agency; future
+agreements are reported as scheduled. Collected revenue is `null` until billing records payments.
+Cancelling a client ends its active agreements.
+
+## ADR-021 Prospect organization migration never guesses (2026-12-22, owner requirement)
+See docs/database-schema.md. Ambiguous owners leave prospects unassigned in 0009; 0010 refuses to
+continue until a person runs `assign_prospect_organization`. Reversal keeps created organizations so
+nothing is deleted and re-applying creates no duplicates. Organizations data and schema changes are
+split across migrations because Postgres can't ALTER a table with pending row updates in one
+transaction.
+
+## ADR-022 Legacy prospect endpoints stay, scoped by agency membership (2026-12-22)
+`/api/prospects/...` keep their exact response shapes. They now only show prospects in agencies where
+the user is an active direct member (revocation applies). Legacy create resolves the agency with the
+migration rule and returns 400 instead of guessing. Converted prospects can't be deleted (409).
+
+## ADR-023 Pipeline stage changes go through one endpoint (2026-12-22)
+`PATCH` cannot change `stage`; `POST /stage/` does, so every change is in the activity history.
+Original audit/draft actions advance stages forward only. `contacted` becomes true when a contacted
+stage is reached and is never cleared automatically (it feeds "prospects contacted").
+
+## ADR-024 Frontend organization context remounts on switch (2026-12-22)
+`OrganizationProvider` loads `/api/me/`; the shell keys its `<Outlet>` by organization, so switching
+discards every page's state and fetched data. Only the chosen organization id is persisted, per user.
+New screens consume the API's snake_case shapes directly; demo mode mirrors them with fictional,
+self-consistent data.
+
+## ADR-025 Reverse-proxy configuration is a production blocker (2026-12-22, owner decision)
+`manage.py check --deploy` emits `scoutai.W001` until `DJANGO_NUM_PROXIES` is set. The value depends
+on the real proxy chain and must not be assumed.
+
+## ADR-026 Test the tests (2026-12-22)
+After the review fixes, eight key protections were deliberately disabled one at a time
+(managed-access revocation guard, termination check in `active()`, client-owner-only termination,
+owner-only admin grants, MRR termination filter, owner-only admin management, owner-private
+prospects, duplicate-conversion guard). The suite failed for every one, then each file was restored.
+Repeat this for new security rules.

@@ -1,19 +1,46 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
 import { api, demoControls, isDemo, resetDemoData } from "../api";
+import { useOrganization } from "../state/Organization";
 import { useWorkspace } from "../state/Workspace";
-import { IconAudit, IconOutreach, IconPatrol, LogoMark } from "./icons";
+import {
+  IconAudit,
+  IconClients,
+  IconHome,
+  IconOutreach,
+  IconPatrol,
+  IconPipeline,
+  IconProspects,
+  LogoMark,
+} from "./icons";
+import OrgSwitcher from "./OrgSwitcher";
 import SuriAvatar from "./SuriAvatar";
 import { Button, Label, Spinner, cx } from "./ui";
 
+const isActive = (pathname, { prefix, exact }) => (exact ? pathname === prefix : pathname.startsWith(prefix));
+
+// Role-aware navigation. Agency members get the agency screens plus the original Scout
+// tools; client members get the client workspace. While organizations load (or if they
+// fail to load) the original Scout tools stay available exactly as before.
 function useNavItems() {
   const { currentId } = useWorkspace();
+  const org = useOrganization();
   const suffix = currentId ? `/${currentId}` : "";
-  return [
+  const scoutTools = [
     { label: "Scout Patrol", short: "Patrol", to: "/patrol", prefix: "/patrol", Icon: IconPatrol },
     { label: "Prospect Audit", short: "Audit", to: `/audit${suffix}`, prefix: "/audit", Icon: IconAudit },
     { label: "Suri Outreach", short: "Outreach", to: `/outreach${suffix}`, prefix: "/outreach", Icon: IconOutreach },
   ];
+  if (org.status !== "ready" || !org.membership) return scoutTools;
+  if (org.isClient) {
+    return [{ label: "Client home", short: "Home", to: "/client", prefix: "/client", Icon: IconHome }];
+  }
+  const agency = [];
+  if (org.can("staff")) agency.push({ label: "Agency Overview", short: "Overview", to: "/agency", prefix: "/agency", exact: true, Icon: IconHome });
+  agency.push({ label: "Prospects", short: "Prospects", to: "/agency/prospects", prefix: "/agency/prospects", Icon: IconProspects });
+  agency.push({ label: "Sales Pipeline", short: "Pipeline", to: "/agency/pipeline", prefix: "/agency/pipeline", Icon: IconPipeline });
+  if (org.can("staff")) agency.push({ label: "Clients", short: "Clients", to: "/agency/clients", prefix: "/agency/clients", Icon: IconClients });
+  return [...agency, ...scoutTools];
 }
 
 function Sidebar() {
@@ -21,15 +48,16 @@ function Sidebar() {
   const { pathname } = useLocation();
   return (
     <aside className="sticky top-0 hidden h-screen w-[280px] shrink-0 flex-col border-r border-line bg-canvas px-5 py-7 lg:flex">
-      <Link to="/patrol" className="mb-9 flex items-center gap-3.5 px-1">
+      <Link to="/" className="mb-9 flex items-center gap-3.5 px-1">
         <SuriAvatar size={46} bare />
         <span className="text-[28px] font-extrabold tracking-tight">ScoutAI</span>
       </Link>
       <Label className="mb-3 px-2">Workspace</Label>
       <nav aria-label="Main">
         <ul className="space-y-1.5">
-          {items.map(({ label, to, prefix, Icon }) => {
-            const active = pathname.startsWith(prefix);
+          {items.map((item) => {
+            const { label, to, prefix, Icon } = item;
+            const active = isActive(pathname, item);
             return (
               <li key={prefix}>
                 <Link
@@ -66,17 +94,18 @@ function MobileNav() {
   return (
     <nav
       aria-label="Main"
-      className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-3 border-t border-line bg-canvas/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-30 flex overflow-x-auto border-t border-line bg-canvas/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
     >
-      {items.map(({ short, to, prefix, Icon }) => {
-        const active = pathname.startsWith(prefix);
+      {items.map((item) => {
+        const { short, to, prefix, Icon } = item;
+        const active = isActive(pathname, item);
         return (
           <Link
             key={prefix}
             to={to}
             aria-current={active ? "page" : undefined}
             className={cx(
-              "flex min-h-16 flex-col items-center justify-center gap-1 text-xs font-semibold",
+              "flex min-h-16 min-w-[76px] flex-1 flex-col items-center justify-center gap-1 text-xs font-semibold",
               active ? "text-mint" : "text-muted hover:text-ink",
             )}
           >
@@ -106,7 +135,7 @@ function TopBar() {
   return (
     <header className="flex min-h-[80px] items-center justify-between gap-4 border-b border-line px-5 md:px-10">
       <div className="flex min-w-0 items-center gap-3">
-        <Link to="/patrol" className="flex items-center gap-2.5 lg:hidden" aria-label="ScoutAI home">
+        <Link to="/" className="flex items-center gap-2.5 lg:hidden" aria-label="ScoutAI home">
           <LogoMark size={34} />
           <span className="text-xl font-extrabold tracking-tight">ScoutAI</span>
         </Link>
@@ -194,6 +223,7 @@ function Footer() {
 }
 
 export default function Shell() {
+  const { orgKey } = useOrganization();
   const mainRef = useRef(null);
   const { pathname } = useLocation();
   const first = useRef(true);
@@ -220,7 +250,10 @@ export default function Shell() {
       <div className="flex min-h-screen min-w-0 flex-1 flex-col pb-20 lg:pb-0">
         <TopBar />
         <main id="main" ref={mainRef} tabIndex={-1} className="flex-1 px-5 py-8 outline-none md:px-10">
-          <Outlet />
+          <OrgSwitcher className="mb-6 max-w-sm" />
+          {/* Keyed by organization: switching remounts every page, discarding all state
+              and cached responses from the previous organization. */}
+          <Outlet key={orgKey} />
         </main>
         <Footer />
       </div>
