@@ -15,11 +15,12 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 from django.contrib import admin
-from django.urls import path
+from django.urls import include, path
 from django.conf import settings
 from prospects.views import ProspectList, ProspectDetail, ProspectDraftCreate, ProspectAuditCreate
 from rest_framework.authtoken.views import obtain_auth_token
 from .jwt_views import JWTLogin, JWTLogout, JWTRefresh, jwt_csrf
+from core.views import HealthCheck
 
 
 urlpatterns = [
@@ -32,6 +33,8 @@ urlpatterns = [
     path("api/auth/jwt/login/", JWTLogin.as_view()),
     path("api/auth/jwt/refresh/", JWTRefresh.as_view()),
     path("api/auth/jwt/logout/", JWTLogout.as_view()),
+    path("api/health/", HealthCheck.as_view(), name="health"),
+    path("api/", include("organizations.urls")),
 ]
 
 if settings.ENABLE_LEGACY_TOKEN_AUTH:

@@ -5,7 +5,6 @@ from django.conf import settings
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework.authentication import TokenAuthentication
 from rest_framework.generics import DestroyAPIView, ListCreateAPIView
 from rest_framework.permissions import IsAuthenticated
 
@@ -15,11 +14,10 @@ from .serializers import ProspectSerializer, DraftRequestSerializer
 from .services import generate_outreach_draft, run_mobile_audit, generate_claude_outreach_draft
 
 from urllib.error import URLError
-from config.authentication import CookieJWTAuthentication
+from config.authentication import api_authentication_classes
+from core.pagination import OptionalPageNumberPagination
 
-PROSPECT_AUTHENTICATION_CLASSES = [CookieJWTAuthentication]
-if settings.ENABLE_LEGACY_TOKEN_AUTH:
-    PROSPECT_AUTHENTICATION_CLASSES.append(TokenAuthentication)
+PROSPECT_AUTHENTICATION_CLASSES = api_authentication_classes()
 
 
 # Create your views here.
@@ -28,10 +26,13 @@ class ProspectList(ListCreateAPIView):
         serializer_class = ProspectSerializer
         authentication_classes = PROSPECT_AUTHENTICATION_CLASSES
         permission_classes = [IsAuthenticated]
+        # Plain list by default (what the React adapter expects); paginated only
+        # when the client sends ?page= or ?page_size=.
+        pagination_class = OptionalPageNumberPagination
 
 
         def get_queryset(self):
-            return Prospect.objects.filter(owner=self.request.user)
+            return Prospect.objects.filter(owner=self.request.user).order_by("pk")
 
         def perform_create(self, serializer):
             serializer.save(owner=self.request.user)

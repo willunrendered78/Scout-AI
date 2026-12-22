@@ -32,13 +32,6 @@ CACHES = {
     },
 }
 
-REST_FRAMEWORK = {
-    "DEFAULT_THROTTLE_CLASSES": [
-        "rest_framework.throttling.AnonRateThrottle",
-        "rest_framework.throttling.UserRateThrottle",
-    ],
-    "DEFAULT_THROTTLE_RATES": {
-        "anon": "30/min",
-        "user": os.getenv("DJANGO_API_USER_RATE", "120/min"),
-    },
-}
+# REST_FRAMEWORK (authentication, permissions, throttle classes and rates) is
+# inherited unchanged from settings.py, which uses the same rates production
+# used before: anon 30/min, user DJANGO_API_USER_RATE (default 120/min).

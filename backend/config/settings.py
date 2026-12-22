@@ -13,6 +13,19 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 from pathlib import Path
 from datetime import timedelta
 import os
+import sys
+
+
+def env_bool(name, default):
+    value = os.getenv(name)
+    if value is None or value == "":
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+# True while `manage.py test` runs. Tests always use an in-memory cache so they
+# never depend on (or pollute) a running Redis.
+TESTING = len(sys.argv) > 1 and sys.argv[1] == "test"
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -22,7 +35,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-n)ocvgwz)*y9!zzi!-#1#!w5bq8+4z)$cci+banx_w@zgbfrdd'
+# Development-only fallback. Production (settings_production.py) requires DJANGO_SECRET_KEY.
+SECRET_KEY = os.getenv(
+    "DJANGO_SECRET_KEY",
+    'django-insecure-n)ocvgwz)*y9!zzi!-#1#!w5bq8+4z)$cci+banx_w@zgbfrdd',
+)
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
@@ -40,6 +57,8 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'core',
+    'organizations',
     'prospects',
     'rest_framework',
     'rest_framework.authtoken',
@@ -86,9 +105,9 @@ DATABASES = {
         "NAME": os.environ["POSTGRES_DB"],
         "USER": os.environ["POSTGRES_USER"],
         "PASSWORD": os.environ["POSTGRES_PASSWORD"],
-        "HOST": "db",
-        "PORT": "5432",
-        
+        # "db" is the Compose service name. Override to run Django outside Docker.
+        "HOST": os.getenv("POSTGRES_HOST", "db"),
+        "PORT": os.getenv("POSTGRES_PORT", "5432"),
     }
 }
 
@@ -146,3 +165,93 @@ SIMPLE_JWT = {
     "BLACKLIST_AFTER_ROTATION": True,
 }
 
+
+# Caching
+# Redis when REDIS_URL is set (Compose sets it for local development), otherwise
+# an in-process cache. Tests always use the in-process cache.
+REDIS_URL = os.getenv("REDIS_URL", "")
+if REDIS_URL and not TESTING:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": REDIS_URL,
+        },
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "scoutai-local",
+        },
+    }
+
+
+# Django REST framework
+# Secure by default: views must opt out of authentication explicitly (AllowAny).
+# Pagination is NOT global. List views opt in with core.pagination.OptionalPageNumberPagination,
+# which keeps the plain-list response unless the client asks for ?page= or ?page_size=.
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "config.authentication.CookieJWTAuthentication",
+    ],
+    "DEFAULT_PERMISSION_CLASSES": [
+        "rest_framework.permissions.IsAuthenticated",
+    ],
+    "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": os.getenv("DJANGO_API_ANON_RATE", "30/min"),
+        "user": os.getenv("DJANGO_API_USER_RATE", "120/min"),
+        "invitation_accept": os.getenv("DJANGO_INVITATION_ACCEPT_RATE", "10/min"),
+    },
+    # How many reverse proxies sit in front of Django. Throttles identify clients by IP;
+    # with this unset DRF trusts the whole X-Forwarded-For header, which clients can forge.
+    # Set DJANGO_NUM_PROXIES=1 in production behind a single reverse proxy that sets it.
+    "NUM_PROXIES": int(os.environ["DJANGO_NUM_PROXIES"]) if os.getenv("DJANGO_NUM_PROXIES") else None,
+}
+
+# Every test starts with an empty cache (so throttle counters never leak between
+# tests) and with outbound AI/audit providers disabled. See config/test_runner.py.
+TEST_RUNNER = "config.test_runner.HermeticTestRunner"
+if TESTING:
+    # Fast, insecure hashing for synthetic test users only. Never used outside tests.
+    PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+
+
+# Invitations
+INVITATION_TTL_DAYS = int(os.getenv("INVITATION_TTL_DAYS", "7"))
+
+
+# Logging
+# Plain-text logs to stdout (Docker collects them). Never log secrets, tokens,
+# passwords or customer personal data.
+LOG_LEVEL = os.getenv("DJANGO_LOG_LEVEL", "INFO").upper()
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "standard": {
+            "format": "%(asctime)s %(levelname)s %(name)s %(message)s",
+        },
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "standard",
+        },
+    },
+    "root": {"handlers": ["console"], "level": "WARNING"},
+    "loggers": {
+        "django": {"handlers": ["console"], "level": "INFO", "propagate": False},
+        # Tests deliberately trigger hundreds of 401/403/404s; only show real errors.
+        "django.request": {"handlers": ["console"], "level": "ERROR" if TESTING else "WARNING", "propagate": False},
+        "scoutai": {
+            "handlers": ["console"],
+            # Keep test output quiet unless a test fails loudly.
+            "level": "CRITICAL" if TESTING else LOG_LEVEL,
+            "propagate": False,
+        },
+    },
+}
